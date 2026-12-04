@@ -1,5 +1,5 @@
 // Finds unanswered reviews, opens Google's reply box, fills in a draft, and runs the panel.
-// It never clicks a submit button: the user always posts the reply themselves.
+// Google's submit button is only pressed when the user clicks Reply in the panel, one review per click.
 
 (() => {
   if (self.GRR_loaded) return;
@@ -120,22 +120,91 @@
 
   const readReviewer = (card) => textOf(qsFirst(card, S.reviewer)).split("\n")[0];
 
-  function readText(card) {
-    const more =
-      qsAll(card, S.moreButton).find(isVisible) || findButtonByText(card, S.moreButtonText);
-    if (more) more.click(); // expands truncated text; never posts anything
-    return textOf(qsFirst(card, S.reviewText));
+  // Short bits of a card that are never the review itself.
+  const NOISE = [
+    /^(new\s+)?(edited\s+)?(a|an|one|\d+)\s+(second|minute|hour|day|week|month|year)s?\s+ago(\s+on\s+\w+)?$/i,
+    /^(yesterday|today|just now|new|edited)$/i,
+    /local guide/i,
+    /^\d+\s+(reviews?|photos?|videos?)\b/i,
+    /^[\d.,\s·•|/★☆]+$/,
+    /^(service|meal type|price per person|food|atmosphere|recommended dishes|parking|wait time|noise level|group size|reservation|vegetarian options|dietary restrictions|kid-friendliness|wheelchair accessibility)\b/i,
+    /^(dine in|take ?out|takeaway|delivery|breakfast|brunch|lunch|dinner|other|drive[- ]through)$/i,
+    /^[$€£¥]/,
+    /^\(?(translated by google|original|see original|see translation|show original)\)?$/i,
+  ];
+
+  // Backup for when Google renames the review text's class: the review is the
+  // longest run of plain text in the card that isn't the name, date, a button,
+  // the stars, the owner's reply or the reply box.
+  function guessText(card) {
+    const exclude = [
+      ...qsAll(card, S.stars),
+      qsFirst(card, S.reviewer),
+      ...qsAll(card, S.ownerReply),
+      ...qsAll(card, S.replyEditor),
+    ].filter(Boolean);
+    const name = readReviewer(card);
+    const blocks = new Map();
+    const walker = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (!n.nodeValue.trim()) continue;
+      const el = n.parentElement;
+      const bad = el?.closest(
+        "button, [role='button'], a, textarea, script, style, [contenteditable='true'], [aria-hidden='true']",
+      );
+      if (!el || (bad && card.contains(bad)) || !isVisible(el)) continue;
+      if (exclude.some((x) => x.contains(el))) continue;
+      let block = el;
+      while (block !== card && getComputedStyle(block).display.startsWith("inline")) block = block.parentElement;
+      const prev = blocks.get(block) || "";
+      // Pieces in separate elements ("NEW" + "1 week ago") read as separate words.
+      const sep = n.previousSibling?.nodeName === "BR" ? "\n" : /\w$/.test(prev) && /^\w/.test(n.nodeValue) ? " " : "";
+      blocks.set(block, prev + sep + n.nodeValue);
+    }
+    let best = "";
+    for (const raw of blocks.values()) {
+      const t = raw.replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").trim();
+      if (t.length < 2 || t === name) continue;
+      if (t.length < 60 && NOISE.some((p) => p.test(t))) continue;
+      if (t.length > best.length) best = t;
+    }
+    return best;
   }
 
-  function reviewId(card) {
-    for (const attr of S.reviewIdAttr) {
-      const v = card.getAttribute(attr);
-      if (v) return v;
+  const extractText = (card) => textOf(qsFirst(card, S.reviewText)) || guessText(card);
+
+  // Expands truncated text ("More"), waits for it to render, then reads it.
+  async function readText(card) {
+    const more =
+      qsAll(card, S.moreButton).find(isVisible) || findButtonByText(card, S.moreButtonText);
+    if (more) {
+      const before = extractText(card).length;
+      more.click(); // expands the text; never posts anything
+      for (let i = 0; i < 10; i++) {
+        await sleep(100);
+        if (!isVisible(more) || extractText(card).length > before) break;
+      }
     }
-    const key = `${readReviewer(card)}|${textOf(qsFirst(card, S.reviewText)).slice(0, 40)}`;
-    let h = 0;
-    for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) | 0;
-    return `h${h}`;
+    return extractText(card);
+  }
+
+  const idCache = new WeakMap();
+
+  function reviewId(card) {
+    let id = idCache.get(card);
+    if (id) return id;
+    for (const attr of S.reviewIdAttr) {
+      id = card.getAttribute(attr);
+      if (id) break;
+    }
+    if (!id) {
+      const key = `${readReviewer(card)}|${readRating(card)}|${extractText(card).slice(0, 40)}`;
+      let h = 0;
+      for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) | 0;
+      id = `h${h}`;
+    }
+    idCache.set(card, id);
+    return id;
   }
 
   self.GRR_countCards = () => findCards().filter((c) => canReply(c) || hasOwnerReply(c)).length;
@@ -340,7 +409,9 @@
 
   // ---------- State ----------
 
-  const skipped = new Set();
+  const trail = []; // ids of the reviews shown, in order, for Previous and Next
+  let pos = -1; // where the current review sits in trail
+  const saved = new Map(); // id -> { draft, text } of reviews left without posting
   let current = null; // { card, id, rating, reviewer, text, draft, done }
   let gen = 0; // bumps on every new draft request, so stale answers are dropped
   let dismissed = false;
@@ -381,6 +452,7 @@
             <button data-act="rethink">Rethink</button>
           </div>
           <div class="row">
+            <button data-act="prev" disabled>Previous</button>
             <button data-act="next">Next</button>
             <button data-act="restart" hidden>Start over</button>
             <span class="left"></span>
@@ -408,6 +480,7 @@
       status: $(".status"),
       direction: $(".direction"),
       rethink: $("[data-act=rethink]"),
+      prev: $("[data-act=prev]"),
       next: $("[data-act=next]"),
       restart: $("[data-act=restart]"),
       left: $(".left"),
@@ -418,12 +491,13 @@
       if (act === "min") ui.panel.classList.toggle("collapsed");
       if (act === "close") hidePanel();
       if (act === "rethink") rethink();
-      if (act === "next") skip();
+      if (act === "prev") goPrev();
+      if (act === "next") goNext();
       if (act === "reply") postReply();
       if (act === "forget") forgetLearned();
       if (act === "restart") {
-        skipped.clear();
-        advance();
+        pos = -1;
+        goNext();
       }
     });
     ui.direction.addEventListener("keydown", (e) => {
@@ -549,6 +623,7 @@
   function renderReview() {
     if (!ui) return;
     ui.restart.hidden = true;
+    ui.prev.disabled = !trail.slice(0, Math.max(pos, 0)).some(openCard);
     if (!current) {
       ui.review.hidden = true;
       ui.left.textContent = "";
@@ -558,8 +633,8 @@
     const r = current.rating;
     ui.stars.textContent = r ? "★".repeat(r) + "☆".repeat(5 - r) : "No rating";
     ui.who.textContent = current.reviewer || "";
-    ui.snippet.textContent = current.text || "(rating only, no text)";
-    const left = remaining().length;
+    ui.snippet.textContent = current.text || "Stars only, no written review";
+    const left = remaining();
     ui.left.textContent = left ? `${left} more` : "Last one";
   }
 
@@ -571,11 +646,19 @@
 
   // ---------- Flow ----------
 
+  // The card for a review id, if it's still on the page and unanswered.
+  function openCard(id) {
+    const c = findCards().find((x) => reviewId(x) === id);
+    return c && canReply(c) ? c : null;
+  }
+
+  // Unanswered reviews ahead: ones not shown yet, plus skipped ones after this one.
   const remaining = () =>
     findCards().filter((c) => {
-      const id = reviewId(c);
-      return canReply(c) && !skipped.has(id) && id !== current?.id;
-    });
+      if (!canReply(c)) return false;
+      const i = trail.indexOf(reviewId(c));
+      return i === -1 || i > pos;
+    }).length;
 
   async function loadMore() {
     const box = qsFirst(document, S.scrollContainer);
@@ -586,31 +669,55 @@
     return findCards().length > before;
   }
 
-  async function advance() {
-    const my = ++gen;
+  // Leave the current review: keep its reply text for later and close Google's box.
+  function leaveCurrent() {
+    if (!current || current.done) return;
+    const text = ui ? ui.response.value : current.finalText;
+    if (text.trim()) saved.set(current.id, { draft: current.draft, text });
+    closeReplyBox(current.card);
+  }
+
+  function clearCurrent() {
     current = null;
     renderReview();
-    if (ui) {
-      ui.direction.value = "";
-      ui.response.value = "";
-      ui.reply.disabled = true;
-      if (ui.panel.dataset.autoCollapsed) {
-        ui.panel.classList.remove("collapsed");
-        delete ui.panel.dataset.autoCollapsed;
+    if (!ui) return;
+    ui.direction.value = "";
+    ui.response.value = "";
+    ui.reply.disabled = true;
+    if (ui.panel.dataset.autoCollapsed) {
+      ui.panel.classList.remove("collapsed");
+      delete ui.panel.dataset.autoCollapsed;
+    }
+  }
+
+  // Next: a skipped review further along, else a new one further down the list.
+  async function goNext() {
+    leaveCurrent();
+    const my = ++gen;
+    clearCurrent();
+    setStatus("Finding the next review…", "busy");
+
+    for (let i = pos + 1; i < trail.length; i++) {
+      const c = openCard(trail[i]);
+      if (c) {
+        pos = i;
+        return showCard(c, my);
       }
     }
-    setStatus("Finding the next review…", "busy");
 
     let card = null;
     for (let attempt = 0; attempt < 3 && !card; attempt++) {
-      card = findCards().find((c) => canReply(c) && !skipped.has(reviewId(c)));
+      card = findCards().find((c) => canReply(c) && !trail.includes(reviewId(c)));
       if (!card && !(await loadMore())) break;
       if (my !== gen) return;
     }
 
     if (!card) {
-      if (skipped.size) {
-        setStatus(`No more unanswered reviews. You skipped ${skipped.size}.`, "done");
+      pos = trail.length;
+      renderReview();
+      const skippedCount = trail.filter(openCard).length;
+      if (skippedCount) {
+        setStatus(`No more unanswered reviews. You skipped ${skippedCount}.`, "done");
         ui.restart.hidden = false;
       } else if (!findCards().length) {
         setStatus("No reviews found on this page. Open the business's Reviews list.", "error");
@@ -620,8 +727,29 @@
       return;
     }
 
+    trail.push(reviewId(card));
+    pos = trail.length - 1;
+    return showCard(card, my);
+  }
+
+  // Previous: the closest earlier review that is still unanswered.
+  async function goPrev() {
+    for (let i = Math.min(pos, trail.length) - 1; i >= 0; i--) {
+      const c = openCard(trail[i]);
+      if (!c) continue;
+      leaveCurrent();
+      const my = ++gen;
+      clearCurrent();
+      setStatus("Going back…", "busy");
+      pos = i;
+      return showCard(c, my);
+    }
+  }
+
+  async function showCard(card, my) {
     card.scrollIntoView({ block: "center", behavior: "smooth" });
-    const text = readText(card);
+    const text = await readText(card);
+    if (my !== gen) return;
     current = {
       card,
       id: reviewId(card),
@@ -634,13 +762,27 @@
     };
     renderReview();
 
+    let ed;
     try {
-      await openReplyBox(card);
+      ed = await openReplyBox(card);
     } catch (err) {
       setStatus(err.message, "error");
       return;
     }
     if (my !== gen) return;
+
+    // Coming back to a review: restore what was in the box instead of drafting again.
+    const prior = saved.get(current.id);
+    if (prior) {
+      setEditorText(ed, prior.text);
+      current.draft = prior.draft;
+      current.finalText = editorValue(ed);
+      ui.response.value = current.finalText;
+      ui.reply.disabled = !current.finalText.trim();
+      keepClearOfPanel(ed);
+      setStatus("Ready", "ok");
+      return;
+    }
     await generate();
   }
 
@@ -732,14 +874,6 @@
     }, 15000);
   }
 
-  function skip() {
-    if (current) {
-      skipped.add(current.id);
-      closeReplyBox(current.card);
-    }
-    advance();
-  }
-
   // ---------- Watching the page ----------
 
   let missingChecks = 0;
@@ -762,7 +896,7 @@
     learnFrom(current);
     gen++;
     setStatus("Posted. Moving to the next review…", "ok");
-    setTimeout(advance, 1200);
+    setTimeout(goNext, 1200);
   }
 
   let pending = null;
@@ -779,7 +913,7 @@
     }
     // Auto-start the first time reviews with Reply buttons show up (owner view).
     if (!dismissed && !ui && findCards().some(canReply)) {
-      showPanel().then(advance);
+      showPanel().then(goNext);
     }
   }
 
@@ -792,7 +926,7 @@
       if (msg.noReviews && !findCards().length) {
         setStatus("No reviews found on this page. Open the business's Reviews list.", "error");
       } else if (!current || current.done) {
-        advance();
+        goNext();
       }
     });
   });

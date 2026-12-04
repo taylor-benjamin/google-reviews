@@ -26,6 +26,8 @@
   .meta { color: #70757a; font-size: 12px; margin-top: 2px; }
   .kvMYJc { color: #fbbc04; letter-spacing: 1px; margin-right: 6px; font-size: 13px; }
   .MyEned { margin-top: 8px; }
+  .attr { margin-top: 6px; font-size: 13px; }
+  .new { background: #e8f0fe; color: #1967d2; font-size: 10px; padding: 1px 4px; border-radius: 3px; }
   .DkEaL { border: 0; background: none; padding: 0; color: #1a73e8; font: inherit; }
   button { font: inherit; cursor: pointer; }
   .w8nwRe { border: 0; background: none; color: #1a73e8; padding: 0 0 0 4px; font-weight: 500; }
@@ -55,14 +57,14 @@
 
 <script>
   const reviews = [
-    { id: "r1", name: "Maria Lopez", stars: 5, when: "2 days ago",
+    { id: "r1", name: "Maria Lopez", guide: "Local Guide · 41 reviews · 112 photos", stars: 5, when: "2 days ago", attrs: [["Service", "Dine in"], ["Meal type", "Breakfast"]],
       text: "Best sourdough in town! The staff remembered my name on my second visit. The cinnamon rolls on Saturday morning are worth the line." },
     { id: "r2", name: "Dev Patel", stars: 2, when: "5 days ago",
       text: "Waited 25 minutes for a coffee and a croissant on a weekday morning. When the croissant finally came it was cold. The place was not even busy and the person at the register seemed distracted the whole time. I used to love this spot and I hope they sort it out, because the pastries themselves used to be excellent and I would happily come back." },
     { id: "r3", name: "Sam Okafor", stars: 4, when: "1 week ago",
       text: "Great pastries, a little pricey. Loved the almond croissant.",
       owner: "Thanks Sam! So glad the almond croissant hit the spot. The Rosewood Bakery Team" },
-    { id: "r4", name: "Linda Chen", stars: 1, when: "1 week ago", text: "" },
+    { id: "r4", name: "Linda Chen", guide: "3 reviews", stars: 1, when: "1 week ago", text: "", attrs: [["Service", "Take out"], ["Price per person", "$10–20"]] },
     { id: "r5", name: "Tom Becker", stars: 3, when: "2 weeks ago",
       text: "Bread is good but they ran out of everything by noon on Sunday." },
     // Loaded after scrolling to the bottom:
@@ -93,8 +95,10 @@
     const shown = long ? r.text.slice(0, 160) + "…" : r.text;
     card.innerHTML = `
       <div class="d4r55">${esc(r.name)}</div>
-      <div class="meta"><span class="kvMYJc" role="img" aria-label="${r.stars} stars">${"★".repeat(r.stars)}${"☆".repeat(5 - r.stars)}</span>${r.when}</div>
+      ${r.guide ? `<div class="meta">${esc(r.guide)}</div>` : ""}
+      <div class="meta"><span class="new">NEW</span> <span class="kvMYJc" role="img" aria-label="${r.stars} stars">${"★".repeat(r.stars)}${"☆".repeat(5 - r.stars)}</span>${r.when}</div>
       ${r.text ? `<div class="MyEned"><span class="wiI7pd">${esc(shown)}</span>${long ? '<button class="w8nwRe" aria-label="See more">More</button>' : ""}</div>` : ""}
+      ${(r.attrs || []).map(([k, v]) => `<div class="attr"><div><b>${esc(k)}</b></div><div>${esc(v)}</div></div>`).join("")}
       <div class="actions">${r.owner ? "" : `<button class="reply-open" aria-label="Reply to ${esc(r.name)}">Reply</button>`}</div>
       ${r.owner ? ownerBlock(r.owner) : ""}`;
 

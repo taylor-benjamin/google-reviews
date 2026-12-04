@@ -124,7 +124,8 @@ The panel appears in the bottom right corner and the first draft shows up in a f
 | **Type** | What kind of business it is, such as `Dentist` or `Pizza restaurant`. Used to pick example replies from the same industry. Filled in from the page when Google shows it. |
 | **Response** | The draft. Edits here are copied into Google's reply box as you type, and edits in Google's box show up here. |
 | **Rethink** | Writes a different draft. Type a direction first if you like, such as `more apologetic` or `mention the new menu`. |
-| **Next** | Skips this review without replying and closes its reply box. |
+| **Previous** | Goes back to a review you skipped. Whatever was in its reply box comes back too. |
+| **Next** | Skips this review for now and closes its reply box. Previous brings it back. |
 | **Reply** | Posts the response by pressing Google's Reply button for you, then moves to the next review. |
 | **Start over** | Appears at the end. Goes back through the reviews you skipped. |
 | **Forget** | Appears once replies have been learned. Clears what was learned for this business. |
@@ -171,6 +172,8 @@ After replacing files in this folder, go to `chrome://extensions` and click the 
 
 ## When Google changes its layout
 
+
+If the review text selector stops matching, the extension falls back to reading the longest block of text in the review card, skipping the name, date, stars and buttons. So the review usually still comes through after a Google change. A review with only stars shows as "Stars only, no written review" in the panel.
 Every page selector lives in **`selectors.js`**, with a comment explaining each field. If drafts stop appearing, that file is usually the only one that needs updating.
 
 To find new selectors:
