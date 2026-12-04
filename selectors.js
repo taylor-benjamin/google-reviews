@@ -1,0 +1,104 @@
+/*
+ * Every DOM selector the extension uses lives here.
+ *
+ * Google changes its layout often. When something stops working, this is the
+ * only file that should need editing. Each field is a list tried in order: the
+ * first selector that matches wins, so put the most specific ones first.
+ *
+ * Text patterns (the *Text fields) are a fallback for when class names change:
+ * they match a button's or label's visible text or aria-label.
+ */
+(() => {
+  // Shared defaults. Profiles below override individual fields.
+  const base = {
+    // One element per review. Nested matches are collapsed to the outermost.
+    reviewCard: [
+      "div.jftiEf[data-review-id]",          // Google Maps review card
+      "div[data-review-id]",
+      ".gws-localreviews__google-review",    // Google Search reviews dialog
+      "[data-grr-review]",
+    ],
+
+    // Stable id for a review, read from the card. Falls back to a text hash.
+    reviewIdAttr: ["data-review-id", "data-rid", "data-grr-review"],
+
+    // Review body text.
+    reviewText: [
+      ".wiI7pd",
+      ".review-full-text",
+      "[data-expandable-section] span",
+      "[data-grr-text]",
+    ],
+
+    // "More" link that expands truncated review text. Safe to click.
+    moreButton: [
+      "button.w8nwRe",
+      "button[aria-label='See more']",
+      "a.review-more-link",
+    ],
+    moreButtonText: [/^more$/i, /^see more$/i],
+
+    // Star rating. The number is read from aria-label ("4 stars", "Rated 4.0 out of 5").
+    stars: [
+      "span.kvMYJc[role='img']",
+      "[role='img'][aria-label*='star' i]",
+      "[aria-label*='out of 5' i]",
+      "[aria-label*='Rated' i]",
+    ],
+
+    // Reviewer display name.
+    reviewer: [".d4r55", ".TSUbDb", "a[href*='/contrib/']", "[data-grr-reviewer]"],
+
+    // Present inside a card once the owner has replied.
+    ownerReply: [".CDe7pd", ".LfKETd", "[data-owner-response]"],
+    ownerReplyText: [/^response from the owner/i, /^your (reply|response)/i, /\(owner\)$/i],
+
+    // Button that OPENS the reply box. The extension never clicks a submit button.
+    replyButton: [
+      "button[aria-label^='Reply' i]",
+      "button[data-grr-open-reply]",
+    ],
+    replyButtonText: [/^reply$/i, /^reply to review$/i, /^respond$/i],
+
+    // The reply editor once open. Searched inside the card first, then in any open dialog.
+    replyEditor: [
+      "textarea",
+      "[contenteditable='true'][role='textbox']",
+      "[contenteditable='true']",
+    ],
+    replyDialog: ["[role='dialog']", "[aria-modal='true']"],
+
+    // Cancel button for the open reply box, used when skipping a review.
+    cancelButtonText: [/^cancel$/i, /^discard$/i],
+
+    // Business name shown on the page.
+    businessName: ["h1.DUwDvf", "[data-attrid='title']", "h1"],
+
+    // Scrollable list of reviews, scrolled to load more when none are left.
+    scrollContainer: ["div.m6QErb.DxyBCb", "[role='feed']", ".review-dialog-list"],
+  };
+
+  const profiles = [
+    {
+      id: "mock",
+      test: (loc) => loc.protocol === "file:" || /\/mock\/reviews\.html$/.test(loc.pathname),
+      // The mock imitates Google Maps markup, so it uses the defaults.
+    },
+    {
+      id: "business",
+      test: (loc) => loc.hostname === "business.google.com",
+      businessName: ["[data-business-name]", "header h1", "h1", "h2"],
+    },
+    {
+      id: "google",
+      test: (loc) => /(^|\.)google\.[a-z.]+$/.test(loc.hostname),
+    },
+  ];
+
+  self.GRR_SELECTORS = {
+    profileFor(loc) {
+      const p = profiles.find((x) => x.test(loc));
+      return p ? { ...base, ...p } : null;
+    },
+  };
+})();

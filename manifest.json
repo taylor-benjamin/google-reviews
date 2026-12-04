@@ -1,0 +1,42 @@
+{
+  "manifest_version": 3,
+  "name": "Review Reply Helper",
+  "version": "0.1.0",
+  "description": "Drafts replies to Google reviews with a local Ollama model. You review and post every reply yourself.",
+  "permissions": ["storage", "scripting"],
+  "host_permissions": [
+    "http://localhost:11434/*",
+    "http://127.0.0.1:11434/*",
+    "https://www.google.com/*",
+    "https://business.google.com/*",
+    "file:///*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Show review reply panel"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.google.com/*",
+        "https://business.google.com/*",
+        "file:///*/mock/reviews.html"
+      ],
+      "js": ["selectors.js", "content.js"],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["styles.css"],
+      "matches": [
+        "https://www.google.com/*",
+        "https://business.google.com/*",
+        "file:///*"
+      ]
+    }
+  ]
+}

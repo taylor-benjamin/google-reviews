@@ -1,0 +1,640 @@
+// Finds unanswered reviews, opens Google's reply box, fills in a draft, and runs the panel.
+// It never clicks a submit button: the user always posts the reply themselves.
+
+(() => {
+  if (self.GRR_loaded) return;
+  self.GRR_loaded = true;
+
+  const S = self.GRR_SELECTORS && self.GRR_SELECTORS.profileFor(location);
+  if (!S) return;
+
+  // ---------- DOM helpers ----------
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  function qsFirst(root, sels) {
+    for (const s of sels) {
+      try {
+        const el = root.querySelector(s);
+        if (el) return el;
+      } catch {
+        /* bad selector: skip it */
+      }
+    }
+    return null;
+  }
+
+  function qsAll(root, sels) {
+    for (const s of sels) {
+      try {
+        const els = [...root.querySelectorAll(s)];
+        if (els.length) return els;
+      } catch {
+        /* bad selector: skip it */
+      }
+    }
+    return [];
+  }
+
+  const isVisible = (el) => !!el && el.isConnected && el.getClientRects().length > 0;
+  const textOf = (el) => (el ? (el.innerText || el.textContent || "").trim() : "");
+  const labelOf = (el) => (el.getAttribute("aria-label") || textOf(el)).trim();
+
+  function findButtonByText(root, patterns) {
+    const candidates = root.querySelectorAll("button, [role='button'], a");
+    for (const b of candidates) {
+      if (!isVisible(b)) continue;
+      const label = labelOf(b);
+      if (label.length < 40 && patterns.some((p) => p.test(label))) return b;
+    }
+    return null;
+  }
+
+  // ---------- Reading reviews ----------
+
+  function findCards() {
+    let cards = qsAll(document, S.reviewCard);
+    if (!cards.length) {
+      // Fallback when class names change: start from Reply buttons and walk up to
+      // the nearest ancestor that also holds a star rating.
+      const buttons = [...document.querySelectorAll("button, [role='button']")].filter(
+        (b) => S.replyButtonText.some((p) => p.test(labelOf(b))),
+      );
+      for (const b of buttons) {
+        let el = b.parentElement;
+        while (el && el !== document.body && !qsFirst(el, S.stars)) el = el.parentElement;
+        if (el && el !== document.body) cards.push(el);
+      }
+    }
+    cards = [...new Set(cards)];
+    return cards.filter((c) => !cards.some((o) => o !== c && o.contains(c)));
+  }
+
+  function hasOwnerReply(card) {
+    if (qsFirst(card, S.ownerReply)) return true;
+    for (const el of card.querySelectorAll("*")) {
+      const t = (el.textContent || "").trim();
+      if (t && t.length < 60 && S.ownerReplyText.some((p) => p.test(t))) return true;
+    }
+    return false;
+  }
+
+  // A button that shares a container with a reply editor is the submit button,
+  // which also says "Reply" on Google. Those are never returned.
+  function nextToEditor(btn, card) {
+    for (let el = btn.parentElement; el && el !== card; el = el.parentElement) {
+      if (qsFirst(el, S.replyEditor)) return true;
+    }
+    return false;
+  }
+
+  function findReplyButton(card) {
+    const ok = (b) => b && isVisible(b) && !nextToEditor(b, card);
+    const bySelector = qsAll(card, S.replyButton).find(ok);
+    if (bySelector) return bySelector;
+    const byText = findButtonByText(card, S.replyButtonText);
+    return ok(byText) ? byText : null;
+  }
+
+  function findEditor(card) {
+    const inCard = qsAll(card, S.replyEditor).find(isVisible);
+    if (inCard) return inCard;
+    for (const dlg of qsAll(document, S.replyDialog)) {
+      if (!isVisible(dlg)) continue;
+      const ed = qsAll(dlg, S.replyEditor).find(isVisible);
+      if (ed) return ed;
+    }
+    return null;
+  }
+
+  // A card we can act on: the owner hasn't replied, and there's a way to reply.
+  const canReply = (card) => !hasOwnerReply(card) && !!(findReplyButton(card) || findEditor(card));
+
+  function readRating(card) {
+    const el = qsFirst(card, S.stars);
+    if (!el) return null;
+    const label = el.getAttribute("aria-label") || el.getAttribute("title") || textOf(el);
+    const m = label.match(/\b([1-5])(?:[.,]\d)?\b/);
+    return m ? Number(m[1]) : null;
+  }
+
+  const readReviewer = (card) => textOf(qsFirst(card, S.reviewer)).split("\n")[0];
+
+  function readText(card) {
+    const more =
+      qsAll(card, S.moreButton).find(isVisible) || findButtonByText(card, S.moreButtonText);
+    if (more) more.click(); // expands truncated text; never posts anything
+    return textOf(qsFirst(card, S.reviewText));
+  }
+
+  function reviewId(card) {
+    for (const attr of S.reviewIdAttr) {
+      const v = card.getAttribute(attr);
+      if (v) return v;
+    }
+    const key = `${readReviewer(card)}|${textOf(qsFirst(card, S.reviewText)).slice(0, 40)}`;
+    let h = 0;
+    for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) | 0;
+    return `h${h}`;
+  }
+
+  self.GRR_countCards = () => findCards().filter((c) => canReply(c) || hasOwnerReply(c)).length;
+
+  // ---------- Business name ----------
+
+  // One key per business, so names stay separate when switching accounts.
+  function placeKey() {
+    const url = new URL(location.href);
+    for (const p of ["lrd", "ludocid", "cid"]) {
+      if (url.searchParams.get(p)) return `${p}:${url.searchParams.get(p)}`;
+    }
+    const maps = url.pathname.match(/!1s(0x[0-9a-f]+:0x[0-9a-f]+)/i) || url.href.match(/!1s(0x[0-9a-f]+:0x[0-9a-f]+)/i);
+    if (maps) return `maps:${maps[1]}`;
+    return `${url.host}${url.pathname.replace(/\/u\/\d+/, "")}`;
+  }
+
+  function detectBusinessName() {
+    let name = textOf(qsFirst(document, S.businessName));
+    if (!name) {
+      try {
+        name = textOf(qsFirst(window.top.document, S.businessName));
+      } catch {
+        /* cross-origin parent */
+      }
+    }
+    if (!name) name = document.title.replace(/\s+[-|·]\s+Google.*$/i, "");
+    return name.split("\n")[0].trim();
+  }
+
+  async function loadBusinessName() {
+    const { names = {} } = await chrome.storage.local.get("names");
+    return names[placeKey()] || detectBusinessName();
+  }
+
+  async function saveBusinessName(name) {
+    const { names = {} } = await chrome.storage.local.get("names");
+    names[placeKey()] = name;
+    await chrome.storage.local.set({ names });
+  }
+
+  // ---------- Reply box ----------
+
+  async function openReplyBox(card) {
+    let ed = findEditor(card);
+    if (ed) return ed;
+    const btn = findReplyButton(card);
+    if (!btn) throw new Error("Couldn't find the Reply button. Selectors may need updating.");
+    btn.click();
+    for (let i = 0; i < 20; i++) {
+      await sleep(200);
+      ed = findEditor(card);
+      if (ed) return ed;
+    }
+    throw new Error("Couldn't find the reply box. Selectors may need updating.");
+  }
+
+  function setEditorText(ed, text) {
+    ed.focus();
+    const isField = ed instanceof HTMLTextAreaElement || ed instanceof HTMLInputElement;
+    if (isField) ed.select();
+    else {
+      const range = document.createRange();
+      range.selectNodeContents(ed);
+      const sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+    // insertText fires real input events, so Google's page sees the change.
+    let ok = false;
+    try {
+      ok = document.execCommand("insertText", false, text);
+    } catch {
+      ok = false;
+    }
+    const current = isField ? ed.value : ed.innerText;
+    if (ok && current.trim() === text.trim()) return;
+
+    if (isField) {
+      const proto = ed instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, "value").set.call(ed, text);
+    } else {
+      ed.textContent = text;
+    }
+    ed.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
+    ed.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  const editorValue = (ed) =>
+    ed instanceof HTMLTextAreaElement || ed instanceof HTMLInputElement ? ed.value : ed.innerText;
+
+  function closeReplyBox(card) {
+    const ed = findEditor(card);
+    if (!ed) return;
+    const scope = card.contains(ed) ? card : ed.closest(S.replyDialog.join(",")) || card;
+    const cancel = findButtonByText(scope, S.cancelButtonText);
+    if (cancel) cancel.click();
+    else setEditorText(ed, "");
+  }
+
+  // ---------- State ----------
+
+  const skipped = new Set();
+  let current = null; // { card, id, rating, reviewer, text, draft, done }
+  let gen = 0; // bumps on every new draft request, so stale answers are dropped
+  let paused = false;
+  let dismissed = false;
+  let business = "";
+  let ui = null;
+
+  // ---------- Panel ----------
+
+  function buildPanel() {
+    if (ui) return ui;
+    const host = document.createElement("div");
+    host.id = "grr-host";
+    const root = host.attachShadow({ mode: "open" });
+    root.innerHTML = `
+      <link rel="stylesheet" href="${chrome.runtime.getURL("styles.css")}">
+      <div class="panel" role="region" aria-label="Review replies">
+        <header>
+          <span class="title">Review replies</span>
+          <button class="icon" data-act="min" title="Minimize" aria-label="Minimize">&#8722;</button>
+          <button class="icon" data-act="close" title="Close" aria-label="Close">&#215;</button>
+        </header>
+        <div class="body">
+          <label class="biz">Signed as
+            <input class="biz-input" type="text" spellcheck="false">
+          </label>
+          <div class="review" hidden>
+            <div class="meta"><span class="stars"></span><span class="who"></span></div>
+            <div class="snippet"></div>
+          </div>
+          <div class="status" role="status"></div>
+          <div class="row">
+            <input class="direction" type="text" placeholder="Direction (optional)">
+            <button data-act="rethink" class="primary">Rethink</button>
+          </div>
+          <div class="row">
+            <button data-act="next">Next</button>
+            <button data-act="pause">Pause</button>
+            <button data-act="restart" hidden>Start over</button>
+            <span class="left"></span>
+          </div>
+          <p class="hint">Edit the draft if needed, then click Google's Reply button.</p>
+        </div>
+      </div>`;
+    document.documentElement.appendChild(host);
+
+    const $ = (s) => root.querySelector(s);
+    ui = {
+      host,
+      panel: $(".panel"),
+      biz: $(".biz-input"),
+      review: $(".review"),
+      stars: $(".stars"),
+      who: $(".who"),
+      snippet: $(".snippet"),
+      status: $(".status"),
+      direction: $(".direction"),
+      rethink: $("[data-act=rethink]"),
+      next: $("[data-act=next]"),
+      pause: $("[data-act=pause]"),
+      restart: $("[data-act=restart]"),
+      left: $(".left"),
+    };
+
+    root.addEventListener("click", (e) => {
+      const act = e.target.closest("[data-act]")?.dataset.act;
+      if (act === "min") ui.panel.classList.toggle("collapsed");
+      if (act === "close") hidePanel();
+      if (act === "rethink") rethink();
+      if (act === "next") skip();
+      if (act === "pause") togglePause();
+      if (act === "restart") {
+        skipped.clear();
+        advance();
+      }
+    });
+    ui.direction.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") rethink();
+    });
+    ui.biz.addEventListener("change", () => {
+      business = ui.biz.value.trim();
+      saveBusinessName(business);
+    });
+    makeDraggable(ui.panel, root.querySelector("header"));
+    // Keep Google's keyboard shortcuts from firing while typing in the panel.
+    for (const ev of ["keydown", "keyup", "keypress"]) {
+      root.addEventListener(ev, (e) => e.stopPropagation());
+    }
+    return ui;
+  }
+
+  // Drag the panel by its header. The position is remembered.
+  function makeDraggable(panel, handle) {
+    const place = (x, y) => {
+      x = Math.max(0, Math.min(x, innerWidth - panel.offsetWidth));
+      y = Math.max(0, Math.min(y, innerHeight - 40));
+      Object.assign(panel.style, { left: `${x}px`, top: `${y}px`, right: "auto", bottom: "auto" });
+    };
+    chrome.storage.local.get("panelPos").then(({ panelPos }) => {
+      if (panelPos) place(panelPos.x, panelPos.y);
+    });
+    handle.addEventListener("pointerdown", (e) => {
+      if (e.target.closest("button")) return;
+      const r = panel.getBoundingClientRect();
+      const dx = e.clientX - r.left;
+      const dy = e.clientY - r.top;
+      handle.setPointerCapture(e.pointerId);
+      const move = (ev) => place(ev.clientX - dx, ev.clientY - dy);
+      const up = () => {
+        handle.removeEventListener("pointermove", move);
+        handle.removeEventListener("pointerup", up);
+        const p = panel.getBoundingClientRect();
+        chrome.storage.local.set({ panelPos: { x: p.left, y: p.top } });
+      };
+      handle.addEventListener("pointermove", move);
+      handle.addEventListener("pointerup", up);
+    });
+  }
+
+  // If the reply box (and the Reply button under it) sits behind the panel, scroll it clear.
+  function keepClearOfPanel(ed) {
+    if (!ui || ui.host.hidden) return;
+    // The part that must stay visible: the right side of the box and the button row
+    // under it, where Google puts Reply.
+    const overlaps = () => {
+      const box = ed.getBoundingClientRect();
+      const p = ui.panel.getBoundingClientRect();
+      const left = Math.max(box.left, box.right - 260);
+      return left < p.right && box.right > p.left && box.bottom + 60 > p.top && box.top < p.bottom;
+    };
+    if (!overlaps()) return;
+    const box = ed.getBoundingClientRect();
+    const p = ui.panel.getBoundingClientRect();
+    const spaceAbove = p.top - 20;
+    // Scroll so the button row ends just above the panel, or the box sits near the top.
+    scrollAllBy(ed, spaceAbove > box.height + 60 ? box.bottom + 60 - spaceAbove : box.top - 80);
+
+    // Still covered (e.g. the last review can't scroll further): move the panel to
+    // the left edge, and if that doesn't help either, minimize it.
+    if (overlaps()) Object.assign(ui.panel.style, { left: "20px", right: "auto" });
+    if (overlaps()) {
+      ui.panel.classList.add("collapsed");
+      ui.panel.dataset.autoCollapsed = "1";
+    }
+  }
+
+  // Scroll whichever ancestor actually scrolls (Google lists scroll inside a div).
+  function scrollAllBy(el, dy) {
+    for (let n = el.parentElement; n; n = n.parentElement) {
+      if (n.scrollHeight > n.clientHeight + 4 && /(auto|scroll)/.test(getComputedStyle(n).overflowY)) {
+        n.scrollBy({ top: dy });
+        return;
+      }
+    }
+    scrollBy({ top: dy });
+  }
+
+  async function showPanel() {
+    dismissed = false;
+    buildPanel();
+    ui.host.hidden = false;
+    if (!business) {
+      business = await loadBusinessName();
+      ui.biz.value = business;
+    }
+  }
+
+  function hidePanel() {
+    dismissed = true;
+    gen++;
+    if (ui) ui.host.hidden = true;
+  }
+
+  function setStatus(msg, kind = "info") {
+    if (!ui) return;
+    ui.status.textContent = msg;
+    ui.status.className = `status ${kind}`;
+  }
+
+  function renderReview() {
+    if (!ui) return;
+    ui.restart.hidden = true;
+    if (!current) {
+      ui.review.hidden = true;
+      ui.left.textContent = "";
+      return;
+    }
+    ui.review.hidden = false;
+    const r = current.rating;
+    ui.stars.textContent = r ? "★".repeat(r) + "☆".repeat(5 - r) : "No rating";
+    ui.who.textContent = current.reviewer || "";
+    ui.snippet.textContent = current.text || "(rating only, no text)";
+    const left = remaining().length;
+    ui.left.textContent = left ? `${left} more` : "Last one";
+  }
+
+  const setBusy = (busy) => {
+    if (ui) ui.rethink.disabled = busy;
+  };
+
+  // ---------- Flow ----------
+
+  const remaining = () =>
+    findCards().filter((c) => {
+      const id = reviewId(c);
+      return canReply(c) && !skipped.has(id) && id !== current?.id;
+    });
+
+  async function loadMore() {
+    const box = qsFirst(document, S.scrollContainer);
+    const before = findCards().length;
+    if (box) box.scrollTop = box.scrollHeight;
+    else findCards().at(-1)?.scrollIntoView({ block: "end" });
+    await sleep(1500);
+    return findCards().length > before;
+  }
+
+  async function advance() {
+    if (paused) return;
+    const my = ++gen;
+    current = null;
+    renderReview();
+    if (ui) {
+      ui.direction.value = "";
+      if (ui.panel.dataset.autoCollapsed) {
+        ui.panel.classList.remove("collapsed");
+        delete ui.panel.dataset.autoCollapsed;
+      }
+    }
+    setStatus("Finding the next review…", "busy");
+
+    let card = null;
+    for (let attempt = 0; attempt < 3 && !card; attempt++) {
+      card = findCards().find((c) => canReply(c) && !skipped.has(reviewId(c)));
+      if (!card && !(await loadMore())) break;
+      if (my !== gen) return;
+    }
+
+    if (!card) {
+      if (skipped.size) {
+        setStatus(`No more unanswered reviews. You skipped ${skipped.size}.`, "done");
+        ui.restart.hidden = false;
+      } else if (!findCards().length) {
+        setStatus("No reviews found on this page. Open the business's Reviews list.", "error");
+      } else {
+        setStatus("No unanswered reviews found. All caught up.", "done");
+      }
+      return;
+    }
+
+    card.scrollIntoView({ block: "center", behavior: "smooth" });
+    const text = readText(card);
+    current = {
+      card,
+      id: reviewId(card),
+      rating: readRating(card),
+      reviewer: readReviewer(card),
+      text,
+      draft: "",
+      done: false,
+    };
+    renderReview();
+
+    try {
+      await openReplyBox(card);
+    } catch (err) {
+      setStatus(err.message, "error");
+      return;
+    }
+    if (my !== gen) return;
+    await generate();
+  }
+
+  async function generate(previousDraft = "", direction = "") {
+    if (!current) return;
+    const my = ++gen;
+    const target = current;
+    setBusy(true);
+    setStatus(previousDraft ? "Rethinking…" : "Writing a draft…", "busy");
+
+    let resp;
+    try {
+      resp = await chrome.runtime.sendMessage({
+        type: "draft",
+        business: business || "our business",
+        rating: target.rating,
+        reviewer: target.reviewer,
+        text: target.text,
+        previousDraft,
+        direction,
+      });
+    } catch {
+      resp = { ok: false, error: "The extension was reloaded. Refresh this page." };
+    }
+    if (my !== gen || target !== current) return;
+    setBusy(false);
+
+    if (!resp?.ok) {
+      setStatus(resp?.error || "Something went wrong getting a draft.", "error");
+      return;
+    }
+    try {
+      const ed = await openReplyBox(target.card);
+      setEditorText(ed, resp.text);
+      target.draft = resp.text;
+      keepClearOfPanel(ed);
+      setStatus("Draft ready. Edit if needed, then click Reply on the review.", "ok");
+    } catch (err) {
+      setStatus(err.message, "error");
+    }
+  }
+
+  function rethink() {
+    if (!current) return;
+    const ed = findEditor(current.card);
+    const previous = (ed && editorValue(ed).trim()) || current.draft;
+    generate(previous, ui.direction.value.trim());
+  }
+
+  function skip() {
+    if (current) {
+      skipped.add(current.id);
+      closeReplyBox(current.card);
+    }
+    advance();
+  }
+
+  function togglePause() {
+    paused = !paused;
+    ui.pause.textContent = paused ? "Resume" : "Pause";
+    if (paused) {
+      gen++;
+      setBusy(false);
+      setStatus("Paused. Nothing will be filled in until you resume.", "info");
+    } else if (!current || current.done) {
+      advance();
+    } else {
+      setStatus("Resumed.", "info");
+    }
+  }
+
+  // ---------- Watching the page ----------
+
+  let missingChecks = 0;
+
+  function checkPosted() {
+    if (!current || current.done) return;
+    const card = current.card.isConnected
+      ? current.card
+      : findCards().find((c) => reviewId(c) === current.id);
+    if (card) {
+      missingChecks = 0;
+      current.card = card;
+      if (!hasOwnerReply(card)) return;
+    } else if (++missingChecks < 2) {
+      return; // could be a re-render; check again before deciding
+    }
+    // The owner reply appeared (or the review left the list): the user posted it.
+    current.done = true;
+    missingChecks = 0;
+    gen++;
+    setStatus("Posted. Moving to the next review…", "ok");
+    setTimeout(() => {
+      if (!paused) advance();
+    }, 1200);
+  }
+
+  let pending = null;
+  const observer = new MutationObserver((mutations) => {
+    if (ui && mutations.every((m) => ui.host.contains(m.target))) return;
+    clearTimeout(pending);
+    pending = setTimeout(onPageChange, 500);
+  });
+
+  function onPageChange() {
+    if (ui && !ui.host.hidden) {
+      checkPosted();
+      return;
+    }
+    // Auto-start the first time reviews with Reply buttons show up (owner view).
+    if (!dismissed && !ui && findCards().some(canReply)) {
+      showPanel().then(advance);
+    }
+  }
+
+  observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+  onPageChange();
+
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (msg?.type !== "show") return;
+    showPanel().then(() => {
+      if (msg.noReviews && !findCards().length) {
+        setStatus("No reviews found on this page. Open the business's Reviews list.", "error");
+      } else if (!current || current.done) {
+        advance();
+      }
+    });
+  });
+})();

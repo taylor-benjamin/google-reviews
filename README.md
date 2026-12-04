@@ -1,0 +1,172 @@
+# Review Reply Helper
+
+A Chrome extension that drafts replies to Google reviews with an AI model that runs on your own computer.
+
+Open a business's Google reviews and it does three things:
+
+1. Finds the first review with no reply.
+2. Opens Google's reply box and writes a draft into it.
+3. Waits for you. **You read the draft, edit it if you like, and click Google's own Reply button.** The extension never posts anything by itself.
+
+Once you post, it moves to the next unanswered review.
+
+Nothing goes to an outside service. Drafts come from Ollama, which runs on this computer.
+
+---
+
+## 1. Install Ollama
+
+Ollama runs the AI model locally.
+
+**Mac:** download it from [ollama.com/download](https://ollama.com/download), open the file and drag Ollama into Applications. Open it once. A llama icon appears in the menu bar.
+
+**Windows:** download it from [ollama.com/download](https://ollama.com/download) and run the installer. Alternatively, in PowerShell:
+
+```powershell
+winget install Ollama.Ollama
+```
+
+A llama icon appears in the system tray, near the clock.
+
+## 2. Download the model
+
+Open **Terminal** (Mac) or **PowerShell** (Windows) and run:
+
+```
+ollama pull llama3.1
+```
+
+It's about 5 GB, so it takes a few minutes. You only do this once.
+
+## 3. Let the extension talk to Ollama
+
+Ollama turns away requests from browser extensions unless you allow them. Run the command for your computer, then **quit Ollama and open it again** so it picks up the setting.
+
+**Mac** (Terminal):
+
+```bash
+launchctl setenv OLLAMA_ORIGINS "chrome-extension://*"
+```
+
+Then click the llama in the menu bar, choose **Quit Ollama**, and open Ollama from Applications again.
+
+This setting resets when the Mac restarts. To make it permanent, run this once:
+
+```bash
+mkdir -p ~/Library/LaunchAgents
+cat > ~/Library/LaunchAgents/ollama.origins.plist <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>ollama.origins</string>
+  <key>ProgramArguments</key><array>
+    <string>launchctl</string><string>setenv</string>
+    <string>OLLAMA_ORIGINS</string><string>chrome-extension://*</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+</dict></plist>
+EOF
+launchctl load ~/Library/LaunchAgents/ollama.origins.plist
+```
+
+**Windows** (PowerShell):
+
+```powershell
+setx OLLAMA_ORIGINS "chrome-extension://*"
+```
+
+Then right-click the llama in the system tray, choose **Quit Ollama**, and open Ollama from the Start menu again. On Windows this setting is permanent.
+
+**Check it worked.** This should print a list that includes `llama3.1`:
+
+Mac:
+```bash
+curl -H "Origin: chrome-extension://test" http://localhost:11434/api/tags
+```
+
+Windows:
+```powershell
+curl.exe -H "Origin: chrome-extension://test" http://localhost:11434/api/tags
+```
+
+If it prints nothing or says `403`, Ollama hasn't picked up the setting. Quit it fully and open it again.
+
+## 4. Install the extension in Chrome
+
+1. Put this folder somewhere permanent, such as `Documents/review-reply-helper`. Chrome loads it from that spot, so don't delete or move it later.
+2. In Chrome, go to `chrome://extensions`.
+3. Turn on **Developer mode** (top right).
+4. Click **Load unpacked** and choose this folder (the one containing `manifest.json`).
+5. On the extension's card, click **Details** and turn on **Allow access to file URLs**. This is only needed for the test page in step 5.
+6. Optional: click the puzzle piece in Chrome's toolbar and pin **Review Reply Helper**.
+
+Chrome may show a "developer mode extensions" warning when it starts. That's normal for extensions loaded this way, so click away.
+
+## 5. Try it on the test page first
+
+Drag `mock/reviews.html` into a Chrome tab. It's a fake review list for a made-up bakery, so nothing there reaches Google.
+
+The panel appears in the bottom right corner and the first draft shows up in a few seconds. Click the blue **Reply** button on the review to "post" it, and the extension moves to the next one.
+
+## Daily use
+
+1. Open a client's reviews. Either of these works:
+   - In Google Search, search the business name and open **Reviews** from the business panel.
+   - On [business.google.com](https://business.google.com), open **Reviews**.
+2. The panel appears when the page shows reviews with Reply buttons. If it doesn't, click the extension's toolbar icon.
+3. Read the draft in Google's reply box, edit it if needed, and click Google's **Reply** button.
+
+**Panel controls**
+
+| Control | What it does |
+|---|---|
+| **Signed as** | The name replies are signed with. It's read from the page; correct it if it's wrong and it's remembered for that business. |
+| **Rethink** | Writes a different draft. Type a direction first if you like, such as `more apologetic` or `mention the new menu`. |
+| **Next** | Skips this review without replying and closes its reply box. |
+| **Pause** | Stops filling in drafts until you click **Resume**. |
+| **Start over** | Appears at the end. Goes back through the reviews you skipped. |
+
+Drag the panel by its blue header to move it. Click **−** to shrink it to the header.
+
+### Several business accounts in one Chrome
+
+If you're signed into several Google accounts, **check the account picture at the top right before posting.** Google sometimes opens a link under your first account instead of the one you meant. The extension works with whichever account is showing in that tab.
+
+### Optional: one Chrome profile per business
+
+A separate Chrome profile for each business keeps logins apart, so you can't reply from the wrong account. Each profile has its own color and name in the toolbar.
+
+To set it up, click your picture at the top right of Chrome, then **Add**, and sign into that business's Google account. Then repeat step 4 (Load unpacked) in that profile, pointing to **the same folder**. You don't need to repeat the Ollama steps.
+
+## When something goes wrong
+
+The panel says what happened:
+
+| Message | Fix |
+|---|---|
+| Can't reach Ollama. Is it running? | Open Ollama. Look for the llama icon in the menu bar or system tray. |
+| Ollama blocked the request… | Do step 3 again, then quit and reopen Ollama. |
+| Model llama3.1 not found… | Run `ollama pull llama3.1`. |
+| Ollama took too long to answer | The first draft after starting the computer is slow while the model loads. Click Rethink. |
+| No reviews found on this page | Open the business's reviews list, then click the extension icon. |
+| No unanswered reviews found | Every review on the page already has a reply. |
+| Couldn't find the Reply button / reply box | Google changed its layout. See below. |
+| The extension was reloaded. Refresh this page. | Refresh the tab. |
+
+## Updating the extension
+
+After replacing files in this folder, go to `chrome://extensions` and click the reload icon on the extension's card. If you use several Chrome profiles, do this in each one. Then refresh any open review pages.
+
+## When Google changes its layout
+
+Every page selector lives in **`selectors.js`**, with a comment explaining each field. If drafts stop appearing, that file is usually the only one that needs updating.
+
+To find new selectors:
+
+1. On the reviews page, right-click a review and choose **Inspect**.
+2. Find the element for the whole review, its text, its stars, and its Reply button.
+3. Add a selector for each one to the **top** of the matching list in `selectors.js`.
+
+## Changing the model
+
+The model name is at the top of `background.js` (`const MODEL = "llama3.1"`). Pull the new model with `ollama pull <name>`, change that line, and reload the extension.
