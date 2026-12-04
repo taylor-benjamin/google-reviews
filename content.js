@@ -241,7 +241,6 @@
   const skipped = new Set();
   let current = null; // { card, id, rating, reviewer, text, draft, done }
   let gen = 0; // bumps on every new draft request, so stale answers are dropped
-  let paused = false;
   let dismissed = false;
   let business = "";
   let ui = null;
@@ -276,7 +275,6 @@
           </div>
           <div class="row">
             <button data-act="next">Next</button>
-            <button data-act="pause">Pause</button>
             <button data-act="restart" hidden>Start over</button>
             <span class="left"></span>
           </div>
@@ -298,7 +296,6 @@
       direction: $(".direction"),
       rethink: $("[data-act=rethink]"),
       next: $("[data-act=next]"),
-      pause: $("[data-act=pause]"),
       restart: $("[data-act=restart]"),
       left: $(".left"),
     };
@@ -309,7 +306,6 @@
       if (act === "close") hidePanel();
       if (act === "rethink") rethink();
       if (act === "next") skip();
-      if (act === "pause") togglePause();
       if (act === "restart") {
         skipped.clear();
         advance();
@@ -457,7 +453,6 @@
   }
 
   async function advance() {
-    if (paused) return;
     const my = ++gen;
     current = null;
     renderReview();
@@ -566,20 +561,6 @@
     advance();
   }
 
-  function togglePause() {
-    paused = !paused;
-    ui.pause.textContent = paused ? "Resume" : "Pause";
-    if (paused) {
-      gen++;
-      setBusy(false);
-      setStatus("Paused. Nothing will be filled in until you resume.", "info");
-    } else if (!current || current.done) {
-      advance();
-    } else {
-      setStatus("Resumed.", "info");
-    }
-  }
-
   // ---------- Watching the page ----------
 
   let missingChecks = 0;
@@ -601,9 +582,7 @@
     missingChecks = 0;
     gen++;
     setStatus("Posted. Moving to the next review…", "ok");
-    setTimeout(() => {
-      if (!paused) advance();
-    }, 1200);
+    setTimeout(advance, 1200);
   }
 
   let pending = null;

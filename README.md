@@ -123,7 +123,6 @@ The panel appears in the bottom right corner and the first draft shows up in a f
 | **Signed as** | The name replies are signed with. It's read from the page; correct it if it's wrong and it's remembered for that business. |
 | **Rethink** | Writes a different draft. Type a direction first if you like, such as `more apologetic` or `mention the new menu`. |
 | **Next** | Skips this review without replying and closes its reply box. |
-| **Pause** | Stops filling in drafts until you click **Resume**. |
 | **Start over** | Appears at the end. Goes back through the reviews you skipped. |
 
 Drag the panel by its blue header to move it. Click **−** to shrink it to the header.
