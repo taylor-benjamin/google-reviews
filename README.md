@@ -172,9 +172,9 @@ After replacing files in this folder, go to `chrome://extensions` and click the 
 
 ## When Google changes its layout
 
+Every page selector lives in **`selectors.js`**, with a comment explaining each field. If drafts stop appearing, that file is usually the only one that needs updating.
 
 If the review text selector stops matching, the extension falls back to reading the longest block of text in the review card, skipping the name, date, stars and buttons. So the review usually still comes through after a Google change. A review with only stars shows as "Stars only, no written review" in the panel.
-Every page selector lives in **`selectors.js`**, with a comment explaining each field. If drafts stop appearing, that file is usually the only one that needs updating.
 
 To find new selectors:
 
