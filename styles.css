@@ -87,6 +87,18 @@ input[type="text"] {
   background: #fff;
 }
 
+.response {
+  min-height: 96px;
+  padding: 8px;
+  border: 1px solid #dadce0;
+  border-radius: 6px;
+  font: inherit;
+  color: inherit;
+  background: #fff;
+  resize: vertical;
+}
+
+.response:focus,
 input[type="text"]:focus {
   outline: 2px solid #1a73e8;
   outline-offset: -1px;

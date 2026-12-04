@@ -68,6 +68,11 @@
     ],
     replyDialog: ["[role='dialog']", "[aria-modal='true']"],
 
+    // Google's button that posts the reply. Only pressed when the user clicks Reply
+    // in the panel. Searched for next to the open reply box, nearest first.
+    submitButton: ["button[data-grr-submit]"],
+    submitButtonText: [/^reply$/i, /^post$/i, /^post reply$/i, /^submit$/i, /^publish$/i, /^send$/i],
+
     // Cancel button for the open reply box, used when skipping a review.
     cancelButtonText: [/^cancel$/i, /^discard$/i],
 

@@ -241,6 +241,10 @@
     (e) => {
       if (current && !current.done && e.target === findEditor(current.card)) {
         current.finalText = editorValue(e.target);
+        if (ui) {
+          ui.response.value = current.finalText;
+          ui.reply.disabled = !current.finalText.trim();
+        }
       }
     },
     true,
@@ -261,6 +265,35 @@
     }
     throw new Error("Couldn't find the reply box. Selectors may need updating.");
   }
+
+  // Copy text into Google's box without moving focus out of the panel.
+  function syncEditor(ed, text) {
+    if (ed instanceof HTMLTextAreaElement || ed instanceof HTMLInputElement) {
+      const proto = ed instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, "value").set.call(ed, text);
+    } else {
+      ed.textContent = text;
+    }
+    ed.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
+    ed.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  // Google's submit button for an open reply box: the nearest matching button
+  // that shares a container with the editor.
+  function findSubmitButton(ed, card) {
+    for (let el = ed.parentElement; el && el !== document.documentElement; el = el.parentElement) {
+      const buttons = [
+        ...qsAll(el, S.submitButton),
+        ...el.querySelectorAll("button, [role='button']"),
+      ];
+      const btn = buttons.find((b) => isVisible(b) && S.submitButtonText.some((p) => p.test(labelOf(b))));
+      if (btn) return btn;
+      if (el === card) break;
+    }
+    return null;
+  }
+
+  const isDisabled = (b) => b.disabled || b.getAttribute("aria-disabled") === "true";
 
   function setEditorText(ed, text) {
     ed.focus();
@@ -341,15 +374,17 @@
             <div class="meta"><span class="stars"></span><span class="who"></span></div>
             <div class="snippet"></div>
           </div>
+          <textarea class="response" rows="5" placeholder="Response" aria-label="Response"></textarea>
           <div class="status" role="status"></div>
           <div class="row">
             <input class="direction" type="text" placeholder="Direction (optional)">
-            <button data-act="rethink" class="primary">Rethink</button>
+            <button data-act="rethink">Rethink</button>
           </div>
           <div class="row">
             <button data-act="next">Next</button>
             <button data-act="restart" hidden>Start over</button>
             <span class="left"></span>
+            <button data-act="reply" class="primary" disabled>Reply</button>
           </div>
           <p class="learned" hidden><span class="learned-count"></span><button class="link" data-act="forget">Forget</button></p>
         </div>
@@ -368,6 +403,8 @@
       stars: $(".stars"),
       who: $(".who"),
       snippet: $(".snippet"),
+      response: $(".response"),
+      reply: $("[data-act=reply]"),
       status: $(".status"),
       direction: $(".direction"),
       rethink: $("[data-act=rethink]"),
@@ -382,6 +419,7 @@
       if (act === "close") hidePanel();
       if (act === "rethink") rethink();
       if (act === "next") skip();
+      if (act === "reply") postReply();
       if (act === "forget") forgetLearned();
       if (act === "restart") {
         skipped.clear();
@@ -390,6 +428,14 @@
     });
     ui.direction.addEventListener("keydown", (e) => {
       if (e.key === "Enter") rethink();
+    });
+    // Edits in the panel's Response box are copied into Google's reply box as you type.
+    ui.response.addEventListener("input", () => {
+      if (!current || current.done) return;
+      current.finalText = ui.response.value;
+      const ed = findEditor(current.card);
+      if (ed) syncEditor(ed, ui.response.value);
+      ui.reply.disabled = !ui.response.value.trim();
     });
     ui.biz.addEventListener("change", () => {
       business = ui.biz.value.trim();
@@ -518,7 +564,9 @@
   }
 
   const setBusy = (busy) => {
-    if (ui) ui.rethink.disabled = busy;
+    if (!ui) return;
+    ui.rethink.disabled = busy;
+    ui.reply.disabled = busy || !ui.response.value.trim();
   };
 
   // ---------- Flow ----------
@@ -544,6 +592,8 @@
     renderReview();
     if (ui) {
       ui.direction.value = "";
+      ui.response.value = "";
+      ui.reply.disabled = true;
       if (ui.panel.dataset.autoCollapsed) {
         ui.panel.classList.remove("collapsed");
         delete ui.panel.dataset.autoCollapsed;
@@ -629,6 +679,8 @@
       setEditorText(ed, resp.text);
       target.draft = resp.text;
       target.finalText = editorValue(ed);
+      ui.response.value = target.finalText;
+      ui.reply.disabled = false;
       keepClearOfPanel(ed);
       setStatus("Ready", "ok");
     } catch (err) {
@@ -639,8 +691,45 @@
   function rethink() {
     if (!current) return;
     const ed = findEditor(current.card);
-    const previous = (ed && editorValue(ed).trim()) || current.draft;
+    const previous = ui.response.value.trim() || (ed && editorValue(ed).trim()) || current.draft;
     generate(previous, ui.direction.value.trim());
+  }
+
+  // Panel Reply button: one click posts this one reply by pressing Google's own button.
+  async function postReply() {
+    if (!current || current.done || current.posting) return;
+    const target = current;
+    const text = ui.response.value.trim();
+    if (!text) return setStatus("The response is empty.", "error");
+    target.posting = true;
+    ui.reply.disabled = true;
+    setStatus("Posting…", "busy");
+    try {
+      const ed = await openReplyBox(target.card);
+      if (norm(editorValue(ed)) !== norm(text)) setEditorText(ed, text);
+      target.finalText = text;
+      let btn = null;
+      for (let i = 0; i < 10; i++) {
+        btn = findSubmitButton(ed, target.card);
+        if (btn && !isDisabled(btn)) break;
+        await sleep(150);
+      }
+      if (!btn) throw new Error("Couldn't find Google's Reply button. Selectors may need updating.");
+      if (isDisabled(btn)) throw new Error("Google's Reply button is disabled. Try typing in its box.");
+      btn.click();
+    } catch (err) {
+      target.posting = false;
+      ui.reply.disabled = false;
+      return setStatus(err.message, "error");
+    }
+    // checkPosted() sees the reply appear and moves on. If it never does, let the user retry.
+    setTimeout(() => {
+      if (target === current && !target.done) {
+        target.posting = false;
+        ui.reply.disabled = false;
+        setStatus("The reply didn't show up on the page. Check it, then try again.", "error");
+      }
+    }, 15000);
   }
 
   function skip() {

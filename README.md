@@ -6,7 +6,7 @@ Open a business's Google reviews and it does three things:
 
 1. Finds the first review with no reply.
 2. Opens Google's reply box and writes a draft into it.
-3. Waits for you. **You read the draft, edit it if you like, and click Google's own Reply button.** The extension never posts anything by itself.
+3. Waits for you. **You read the draft, edit it if you like, and click Reply**, either in the extension's panel or Google's own button. Nothing is ever posted without that click, and each click posts only the one reply you're looking at.
 
 Once you post, it moves to the next unanswered review.
 
@@ -106,7 +106,7 @@ Chrome may show a "developer mode extensions" warning when it starts. That's nor
 
 Drag `mock/reviews.html` into a Chrome tab. It's a fake review list for a made-up bakery, so nothing there reaches Google.
 
-The panel appears in the bottom right corner and the first draft shows up in a few seconds. Click the blue **Reply** button on the review to "post" it, and the extension moves to the next one.
+The panel appears in the bottom right corner and the first draft shows up in a few seconds. Click **Reply** in the panel to "post" it, and the extension moves to the next one.
 
 ## Daily use
 
@@ -114,7 +114,7 @@ The panel appears in the bottom right corner and the first draft shows up in a f
    - In Google Search, search the business name and open **Reviews** from the business panel.
    - On [business.google.com](https://business.google.com), open **Reviews**.
 2. The panel appears when the page shows reviews with Reply buttons. If it doesn't, click the extension's toolbar icon.
-3. Read the draft in Google's reply box, edit it if needed, and click Google's **Reply** button.
+3. Read the draft in the panel's Response box (it's also in Google's reply box), edit it if needed, and click **Reply** in the panel or on Google.
 
 **Panel controls**
 
@@ -122,8 +122,10 @@ The panel appears in the bottom right corner and the first draft shows up in a f
 |---|---|
 | **Signed as** | The name replies are signed with. It's read from the page; correct it if it's wrong and it's remembered for that business. |
 | **Type** | What kind of business it is, such as `Dentist` or `Pizza restaurant`. Used to pick example replies from the same industry. Filled in from the page when Google shows it. |
+| **Response** | The draft. Edits here are copied into Google's reply box as you type, and edits in Google's box show up here. |
 | **Rethink** | Writes a different draft. Type a direction first if you like, such as `more apologetic` or `mention the new menu`. |
 | **Next** | Skips this review without replying and closes its reply box. |
+| **Reply** | Posts the response by pressing Google's Reply button for you, then moves to the next review. |
 | **Start over** | Appears at the end. Goes back through the reviews you skipped. |
 | **Forget** | Appears once replies have been learned. Clears what was learned for this business. |
 
