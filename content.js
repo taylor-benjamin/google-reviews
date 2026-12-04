@@ -351,7 +351,6 @@
             <button data-act="restart" hidden>Start over</button>
             <span class="left"></span>
           </div>
-          <p class="hint">Edit the draft if needed, then click Google's Reply button.</p>
           <p class="learned" hidden><span class="learned-count"></span><button class="link" data-act="forget">Forget</button></p>
         </div>
       </div>`;
