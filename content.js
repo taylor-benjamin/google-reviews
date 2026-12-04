@@ -166,16 +166,85 @@
     return name.split("\n")[0].trim();
   }
 
-  async function loadBusinessName() {
-    const { names = {} } = await chrome.storage.local.get("names");
-    return names[placeKey()] || detectBusinessName();
+  function detectBusinessType() {
+    let el = qsFirst(document, S.businessType);
+    if (!el) {
+      try {
+        el = qsFirst(window.top.document, S.businessType);
+      } catch {
+        /* cross-origin parent */
+      }
+    }
+    return textOf(el).split("\n")[0].trim();
   }
 
-  async function saveBusinessName(name) {
-    const { names = {} } = await chrome.storage.local.get("names");
-    names[placeKey()] = name;
-    await chrome.storage.local.set({ names });
+  // Per-business values (name, type), keyed by place so businesses stay separate.
+  async function loadSetting(store, detect) {
+    const { [store]: map = {} } = await chrome.storage.local.get(store);
+    return map[placeKey()] || detect();
   }
+
+  async function saveSetting(store, value) {
+    const { [store]: map = {} } = await chrome.storage.local.get(store);
+    map[placeKey()] = value;
+    await chrome.storage.local.set({ [store]: map });
+  }
+
+  // ---------- Learning from edits ----------
+
+  const MAX_LEARNED = 25;
+  const norm = (t) => (t || "").replace(/\s+/g, " ").trim();
+  const escapeRe = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+  // A reply the user changed before posting becomes a style example for future drafts.
+  // Untouched drafts are not saved, so the model never learns from its own writing.
+  async function learnFrom(review) {
+    const posted = norm(review.finalText);
+    if (!posted || posted === norm(review.draft)) return;
+    let reply = review.finalText.trim();
+    if (business) reply = reply.replace(new RegExp(escapeRe(business), "gi"), "{{BUSINESS}}");
+    const { learned = {} } = await chrome.storage.local.get("learned");
+    const list = (learned[placeKey()] || []).filter((e) => e.id !== review.id);
+    list.unshift({
+      id: review.id,
+      type: businessType,
+      rating: review.rating,
+      reviewer: review.reviewer,
+      review: (review.text || "").slice(0, 500),
+      reply,
+      at: Date.now(),
+    });
+    learned[placeKey()] = list.slice(0, MAX_LEARNED);
+    await chrome.storage.local.set({ learned });
+    renderLearned();
+  }
+
+  async function renderLearned() {
+    if (!ui) return;
+    const { learned = {} } = await chrome.storage.local.get("learned");
+    const n = (learned[placeKey()] || []).length;
+    ui.learned.hidden = !n;
+    ui.learnedCount.textContent = `Learned from ${n} edited repl${n === 1 ? "y" : "ies"}`;
+  }
+
+  async function forgetLearned() {
+    if (!confirm("Forget the replies learned for this business?")) return;
+    const { learned = {} } = await chrome.storage.local.get("learned");
+    delete learned[placeKey()];
+    await chrome.storage.local.set({ learned });
+    renderLearned();
+  }
+
+  // Track what's in the reply box, since it's gone by the time the post shows up.
+  document.addEventListener(
+    "input",
+    (e) => {
+      if (current && !current.done && e.target === findEditor(current.card)) {
+        current.finalText = editorValue(e.target);
+      }
+    },
+    true,
+  );
 
   // ---------- Reply box ----------
 
@@ -243,6 +312,7 @@
   let gen = 0; // bumps on every new draft request, so stale answers are dropped
   let dismissed = false;
   let business = "";
+  let businessType = "";
   let ui = null;
 
   // ---------- Panel ----------
@@ -264,6 +334,9 @@
           <label class="biz">Signed as
             <input class="biz-input" type="text" spellcheck="false">
           </label>
+          <label class="biz">Type
+            <input class="type-input" type="text" spellcheck="false" placeholder="e.g. Dentist, Pizza restaurant">
+          </label>
           <div class="review" hidden>
             <div class="meta"><span class="stars"></span><span class="who"></span></div>
             <div class="snippet"></div>
@@ -279,6 +352,7 @@
             <span class="left"></span>
           </div>
           <p class="hint">Edit the draft if needed, then click Google's Reply button.</p>
+          <p class="learned" hidden><span class="learned-count"></span><button class="link" data-act="forget">Forget</button></p>
         </div>
       </div>`;
     document.documentElement.appendChild(host);
@@ -288,6 +362,9 @@
       host,
       panel: $(".panel"),
       biz: $(".biz-input"),
+      type: $(".type-input"),
+      learned: $(".learned"),
+      learnedCount: $(".learned-count"),
       review: $(".review"),
       stars: $(".stars"),
       who: $(".who"),
@@ -306,6 +383,7 @@
       if (act === "close") hidePanel();
       if (act === "rethink") rethink();
       if (act === "next") skip();
+      if (act === "forget") forgetLearned();
       if (act === "restart") {
         skipped.clear();
         advance();
@@ -316,7 +394,11 @@
     });
     ui.biz.addEventListener("change", () => {
       business = ui.biz.value.trim();
-      saveBusinessName(business);
+      saveSetting("names", business);
+    });
+    ui.type.addEventListener("change", () => {
+      businessType = ui.type.value.trim();
+      saveSetting("types", businessType);
     });
     makeDraggable(ui.panel, root.querySelector("header"));
     // Keep Google's keyboard shortcuts from firing while typing in the panel.
@@ -397,9 +479,14 @@
     buildPanel();
     ui.host.hidden = false;
     if (!business) {
-      business = await loadBusinessName();
+      business = await loadSetting("names", detectBusinessName);
       ui.biz.value = business;
     }
+    if (!businessType) {
+      businessType = await loadSetting("types", detectBusinessType);
+      ui.type.value = businessType;
+    }
+    renderLearned();
   }
 
   function hidePanel() {
@@ -493,6 +580,7 @@
       reviewer: readReviewer(card),
       text,
       draft: "",
+      finalText: "",
       done: false,
     };
     renderReview();
@@ -519,6 +607,8 @@
       resp = await chrome.runtime.sendMessage({
         type: "draft",
         business: business || "our business",
+        businessType,
+        placeKey: placeKey(),
         rating: target.rating,
         reviewer: target.reviewer,
         text: target.text,
@@ -539,6 +629,7 @@
       const ed = await openReplyBox(target.card);
       setEditorText(ed, resp.text);
       target.draft = resp.text;
+      target.finalText = editorValue(ed);
       keepClearOfPanel(ed);
       setStatus("Draft ready. Edit if needed, then click Reply on the review.", "ok");
     } catch (err) {
@@ -580,6 +671,7 @@
     // The owner reply appeared (or the review left the list): the user posted it.
     current.done = true;
     missingChecks = 0;
+    learnFrom(current);
     gen++;
     setStatus("Posted. Moving to the next review…", "ok");
     setTimeout(advance, 1200);

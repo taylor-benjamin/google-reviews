@@ -74,6 +74,10 @@
     // Business name shown on the page.
     businessName: ["h1.DUwDvf", "[data-attrid='title']", "h1"],
 
+    // Business category ("Bakery", "Dentist"), used to pick matching example replies.
+    // Optional: the user can type it in the panel instead.
+    businessType: ["button.DkEaL", "[data-attrid='subtitle'] span", "[data-business-type]"],
+
     // Scrollable list of reviews, scrolled to load more when none are left.
     scrollContainer: ["div.m6QErb.DxyBCb", "[role='feed']", ".review-dialog-list"],
   };

@@ -65,15 +65,16 @@ header {
 }
 
 .biz {
-  display: flex;
+  display: grid;
+  grid-template-columns: 62px 1fr;
   align-items: center;
   gap: 8px;
   color: #5f6368;
   font-size: 12px;
 }
 
-.biz-input {
-  flex: 1;
+.body > .biz + .biz {
+  margin-top: -4px;
 }
 
 input[type="text"] {
@@ -162,7 +163,7 @@ input[type="text"]:focus {
   flex: 1;
 }
 
-button[data-act]:not(.icon) {
+button[data-act]:not(.icon):not(.link) {
   padding: 6px 12px;
   border: 1px solid #dadce0;
   border-radius: 6px;
@@ -173,21 +174,21 @@ button[data-act]:not(.icon) {
   cursor: pointer;
 }
 
-button[data-act]:not(.icon):hover {
+button[data-act]:not(.icon):not(.link):hover {
   background: #f1f3f4;
 }
 
-button[data-act]:not(.icon).primary {
+button[data-act]:not(.icon):not(.link).primary {
   background: #1a73e8;
   border-color: #1a73e8;
   color: #fff;
 }
 
-button[data-act]:not(.icon).primary:hover {
+button[data-act]:not(.icon):not(.link).primary:hover {
   background: #1765cc;
 }
 
-button[data-act]:not(.icon):disabled {
+button[data-act]:not(.icon):not(.link):disabled {
   opacity: 0.5;
   cursor: default;
 }
@@ -206,4 +207,27 @@ button[hidden] {
   margin: 0;
   color: #5f6368;
   font-size: 12px;
+}
+
+.learned {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -4px 0 0;
+  color: #137333;
+  font-size: 12px;
+}
+
+.learned[hidden] {
+  display: none;
+}
+
+button.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #5f6368;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
 }

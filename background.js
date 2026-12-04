@@ -1,8 +1,11 @@
 // Service worker: talks to the local Ollama server so the Google page never has to.
 
-const OLLAMA_URL = "http://localhost:11434/api/generate";
+importScripts("examples.js");
+
+const OLLAMA_URL = "http://localhost:11434/api/chat";
 const MODEL = "llama3.1";
 const TIMEOUT_MS = 120000;
+const EXAMPLES_PER_DRAFT = 4;
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === "draft") {
@@ -32,49 +35,107 @@ chrome.action.onClicked.addListener(async (tab) => {
   chrome.tabs.sendMessage(tab.id, { type: "show", noReviews: !best }, { frameId }).catch(() => {});
 });
 
-function buildPrompt({ business, rating, reviewer, text, previousDraft, direction }) {
-  const firstName = (reviewer || "").trim().split(/\s+/)[0] || "";
-  const tone =
-    rating >= 4
-      ? "Thank them warmly and mention something specific they liked."
-      : rating === 3
-        ? "Thank them, acknowledge what could have been better, and say you'd like to do better next time."
-        : "Apologize sincerely without making excuses or arguing, and invite them to get in touch so you can make it right.";
+// ---------- Picking examples ----------
 
-  const lines = [
-    `You write replies to Google reviews on behalf of the business "${business}".`,
-    "",
-    `Star rating: ${rating ?? "unknown"} out of 5`,
-    `Reviewer: ${reviewer || "unknown"}`,
-    `Review text: ${text ? `"${text}"` : "(no text, rating only)"}`,
-    "",
-    "Write the reply. Rules:",
-    "- 2 to 3 sentences, under 60 words.",
-    "- Warm, professional and human, like a friendly owner wrote it. No emojis, hashtags or dashes.",
-    firstName
-      ? `- Open naturally, e.g. "Thank you, ${firstName}!" or "Hi ${firstName},". Never start with "Dear".`
-      : "- Do not guess the reviewer's name. Never start with \"Dear\".",
-    `- ${tone}`,
-    "- Never invent facts, offers, discounts, phone numbers, emails or names of staff.",
-    "- Never use placeholders like [phone] or [name].",
-    `- End with the sign-off on its own line: The ${business} Team`,
-    "- Output only the reply text, nothing else.",
+// Map a free-text business type ("Pizza restaurant", "Barber shop") to an example industry.
+// The longest matching keyword wins, so "barber" beats "bar".
+function industryOf(type) {
+  const t = ` ${(type || "").toLowerCase()} `;
+  let best = { industry: null, len: 0 };
+  for (const [industry, words] of Object.entries(self.GRR_INDUSTRIES)) {
+    for (const w of words) {
+      if (w.length > best.len && t.includes(w)) best = { industry, len: w.length };
+    }
+  }
+  return best.industry;
+}
+
+const band = (r) => (r == null ? "pos" : r >= 4 ? "pos" : r === 3 ? "mid" : "neg");
+
+// Score every example: the user's own edited replies first, then same star band,
+// then same industry. Random tiebreak keeps drafts from all sounding alike.
+async function pickExamples({ rating, text, industry, placeKey }) {
+  const { learned = {} } = await chrome.storage.local.get("learned");
+  const pool = [
+    ...self.GRR_EXAMPLES.map((e) => ({ ...e, source: "builtin" })),
+    ...Object.entries(learned).flatMap(([key, list]) =>
+      list.map((e) => ({ ...e, industry: industryOf(e.type), source: key === placeKey ? "mine" : "learned" })),
+    ),
   ];
+  const want = band(rating);
+  const scored = pool.map((e) => {
+    let s = Math.random() * 3;
+    if (band(e.rating) === want) s += 20;
+    if (e.rating === rating) s += 4;
+    if (industry && e.industry === industry) s += 10;
+    if (e.industry === "any") s += 2;
+    if (!text === !e.review) s += 3; // rating-only reviews pair with rating-only examples
+    if (e.source === "mine") s += 15; // still loses to a builtin with the right star band
+    if (e.source === "learned") s += 6;
+    return { e, s };
+  });
+  scored.sort((a, b) => b.s - a.s);
+  return scored.slice(0, EXAMPLES_PER_DRAFT).map((x) => x.e).reverse(); // best one last, nearest the real review
+}
 
-  if (previousDraft) {
-    lines.push(
-      "",
-      "A previous draft was rejected. Write a noticeably different and better reply.",
-      `Previous draft: "${previousDraft}"`,
-    );
+// ---------- Prompt ----------
+
+function reviewMessage({ rating, reviewer, review }) {
+  const stars = rating ? `${rating} star${rating === 1 ? "" : "s"}` : "Unknown rating";
+  const body = review ? `"${review}"` : "(no text, rating only)";
+  return `${stars} from ${reviewer || "a customer"}:\n${body}`;
+}
+
+function systemPrompt({ business, businessType: type, industry, signoff }) {
+  const what = type ? `${business}, a ${type.toLowerCase()}` : business;
+  const lines = [
+    `You reply to Google reviews as the owner of ${what}.`,
+    "Write like a real person who runs the place: plain, friendly words about what this reviewer actually said. Match the length and voice of the earlier replies in this conversation.",
+    "",
+    "Rules:",
+    "- 1 to 3 short sentences, then the sign-off. A short review gets a short reply.",
+    "- Mention one specific thing from the review in your own words. Don't repeat the review back.",
+    "- Use the reviewer's first name once if you know it.",
+    "- For a bad review: own the problem plainly, apologize once, and invite them to get in touch directly. Don't argue, explain or make excuses.",
+    "- Never invent facts, policies, offers, refunds, discounts, staff names, phone numbers or emails. Only name staff the reviewer named.",
+  ];
+  if (self.GRR_PRIVATE_INDUSTRIES.includes(industry)) {
+    lines.push("- Never confirm that the reviewer is a patient or client, and never mention details of their care or case.");
   }
-  if (direction) {
-    lines.push("", `Direction from the user for this reply: ${direction}`);
-  }
+  lines.push(
+    `- Never use stock phrases like: ${self.GRR_SLOP.slice(0, 12).map((p) => `"${p.trim()}"`).join(", ")}.`,
+    "- No emojis, hashtags or dashes. At most one exclamation mark.",
+    `- End with this sign-off on its own line: ${signoff}`,
+    "- Output only the reply.",
+  );
   return lines.join("\n");
 }
 
-async function draftReply(input) {
+// Learned replies are stored with {{BUSINESS}} in place of the business name.
+const fill = (s, business) => s.replaceAll("{{BUSINESS}}", business);
+
+function buildMessages(input, examples) {
+  const signoff = `The ${input.business} Team`;
+  const industry = industryOf(input.businessType);
+  const messages = [{ role: "system", content: systemPrompt({ ...input, industry, signoff }) }];
+  for (const e of examples) {
+    messages.push({ role: "user", content: reviewMessage(e) });
+    const reply = fill(e.reply, input.business);
+    // Built-in examples have no sign-off; learned ones keep whatever the user posted.
+    messages.push({ role: "assistant", content: e.source === "builtin" ? `${reply}\n\n${signoff}` : reply });
+  }
+  let last = reviewMessage({ rating: input.rating, reviewer: input.reviewer, review: input.text });
+  if (input.previousDraft) {
+    last += `\n\nA previous reply was rejected. Write a noticeably different, better one.\nRejected reply: "${input.previousDraft}"`;
+  }
+  if (input.direction) last += `\n\nDirection for this reply: ${input.direction}`;
+  messages.push({ role: "user", content: last });
+  return messages;
+}
+
+// ---------- Ollama ----------
+
+async function callOllama(messages, temperature) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   let res;
@@ -83,12 +144,7 @@ async function draftReply(input) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal: controller.signal,
-      body: JSON.stringify({
-        model: MODEL,
-        prompt: buildPrompt(input),
-        stream: false,
-        options: { temperature: input.previousDraft ? 0.9 : 0.6 },
-      }),
+      body: JSON.stringify({ model: MODEL, messages, stream: false, options: { temperature } }),
     });
   } catch (err) {
     if (err.name === "AbortError") throw new Error("Ollama took too long to answer. Try again.");
@@ -107,18 +163,37 @@ async function draftReply(input) {
     }
     throw new Error(`Ollama error ${res.status}. ${body.slice(0, 120)}`);
   }
-
   const data = await res.json();
-  const text = cleanDraft(data.response || "");
+  return cleanDraft(data.message?.content || "");
+}
+
+const slopIn = (text) => self.GRR_SLOP.filter((p) => text.toLowerCase().includes(p));
+
+async function draftReply(input) {
+  const examples = await pickExamples({ ...input, industry: industryOf(input.businessType) });
+  const messages = buildMessages(input, examples);
+  let text = await callOllama(messages, input.previousDraft ? 0.95 : 0.75);
+
+  // One rewrite if it slipped into stock phrases.
+  const found = slopIn(text);
+  if (text && found.length) {
+    const retry = [
+      ...messages,
+      { role: "assistant", content: text },
+      { role: "user", content: `Rewrite that reply without these phrases: ${found.map((p) => `"${p.trim()}"`).join(", ")}. Keep it plain and human, and keep the sign-off.` },
+    ];
+    text = (await callOllama(retry, 0.75)) || text;
+  }
   if (!text) throw new Error("Ollama returned an empty draft. Try Rethink.");
   return text;
 }
 
-// Strip the preambles and wrapping quotes small models like to add.
+// Strip preambles, wrapping quotes and dashes that small models like to add.
 function cleanDraft(raw) {
   let t = raw.trim();
   t = t.replace(/^(here('s| is)[^\n]*?:)\s*/i, "");
   t = t.replace(/^(reply|response)\s*:\s*/i, "");
   if (/^["“].*["”]$/s.test(t)) t = t.slice(1, -1).trim();
+  t = t.replace(/\s+[-–—]\s+/g, ", ").replace(/(\w)—(\w)/g, "$1, $2");
   return t;
 }

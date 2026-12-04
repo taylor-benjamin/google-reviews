@@ -121,11 +121,22 @@ The panel appears in the bottom right corner and the first draft shows up in a f
 | Control | What it does |
 |---|---|
 | **Signed as** | The name replies are signed with. It's read from the page; correct it if it's wrong and it's remembered for that business. |
+| **Type** | What kind of business it is, such as `Dentist` or `Pizza restaurant`. Used to pick example replies from the same industry. Filled in from the page when Google shows it. |
 | **Rethink** | Writes a different draft. Type a direction first if you like, such as `more apologetic` or `mention the new menu`. |
 | **Next** | Skips this review without replying and closes its reply box. |
 | **Start over** | Appears at the end. Goes back through the reviews you skipped. |
+| **Forget** | Appears once replies have been learned. Clears what was learned for this business. |
 
 Drag the panel by its blue header to move it. Click **−** to shrink it to the header.
+
+### How it keeps replies sounding human
+
+- **Example replies.** Every draft request includes four short example replies, chosen to match the review's star rating and the business type. They cover restaurants, health, auto, salons, home services, hotels, retail, gyms, professional services and pets. They live in `examples.js`, so add or edit them freely.
+- **It learns from your edits.** When you change a draft before posting, the reply you posted is saved and used as an example for that business's future drafts. It's also used, less often, for other businesses in the same industry. Drafts you post unchanged aren't saved, so it never learns from its own writing. The panel shows how many replies it has learned.
+- **Stock phrases are blocked.** Drafts containing phrases like "we're thrilled" or "we take all feedback seriously" are rewritten automatically. The list is at the bottom of `examples.js`.
+- **Privacy for health and legal businesses.** For dentists, doctors, lawyers, accountants and similar businesses, replies never confirm that the reviewer is a patient or client.
+
+Learned replies are stored in this Chrome profile only.
 
 ### Several business accounts in one Chrome
 
