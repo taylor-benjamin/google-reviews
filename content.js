@@ -600,7 +600,7 @@
     const my = ++gen;
     const target = current;
     setBusy(true);
-    setStatus(previousDraft ? "Rethinking…" : "Writing a draft…", "busy");
+    setStatus("Thinking…", "busy");
 
     let resp;
     try {
@@ -631,7 +631,7 @@
       target.draft = resp.text;
       target.finalText = editorValue(ed);
       keepClearOfPanel(ed);
-      setStatus("Draft ready. Edit if needed, then click Reply on the review.", "ok");
+      setStatus("Ready", "ok");
     } catch (err) {
       setStatus(err.message, "error");
     }
