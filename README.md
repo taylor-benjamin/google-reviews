@@ -122,7 +122,7 @@ The panel appears in the bottom right corner and the first draft shows up in a f
 |---|---|
 | **Signed as** | The name replies are signed with. It's read from the page; correct it if it's wrong and it's remembered for that business. |
 | **Type** | What kind of business it is, such as `Dentist` or `Pizza restaurant`. Used to pick example replies from the same industry. Filled in from the page when Google shows it. |
-| **Tone and rules** | Click to open. Your own rules for this business, one per line, and which star ratings to skip. Click **Save**. See below. |
+| **Tone and rules** | Click to open. A reply template and rules for this business. Click **Save**. See below. |
 | **Response** | The draft. Edits here are copied into Google's reply box as you type, and edits in Google's box show up here. |
 | **Rethink** | Writes a different draft. Type a direction first if you like, such as `more apologetic` or `mention the new menu`. |
 | **Previous** | Goes back to a review you skipped. Whatever was in its reply box comes back too. |
@@ -135,17 +135,15 @@ Drag the panel by its blue header to move it. Click **−** to shrink it to the 
 
 ### Tone and rules for each business
 
-Each business can have its own rules. Open **Tone and rules** in the panel and type them one per line, for example:
+Open **Tone and rules** in the panel. It has two boxes, both saved for that business only. Fill in either or both, then click **Save** (or press Ctrl+Enter). The review on screen is redrafted right away, unless you've already edited its reply. The summary line says what's set, for example `(template, skips 3★ or less, 1 rule)`.
 
-```
-End every reply with 🧡
-Always use the customer's first name.
-Casual and upbeat, like talking to a regular.
-```
+**Reply template** makes every reply follow your own wording. Leave it empty to have the AI write each reply. With a template, each reply is built like this:
 
-Then click **Save** (or press Ctrl+Enter in the box). The review on screen is redrafted with the new rules, unless you've already edited its reply. The rules are saved for that business only and used for every draft, so a dentist and a wing shop can sound completely different. When one of your rules conflicts with a built-in rule (the built-in rules say no emojis, for example), yours wins. The summary line shows how many rules a business has, or `(none)`.
+1. Sentences containing `{review}` or `{name}` are kept exactly as you wrote them, filled in for the review.
+2. The other sentences are reworded a little for each review by the AI, in the same tone and about the same length, so replies don't all read the same. It may mention one thing the reviewer said. If a rewording strays (too long, stock phrases), your sentences are used as written.
+3. The reply is signed `The <business> Team` on its own line, followed by the emoji your template ends with.
 
-**Reply template** (optional) makes every reply your exact wording instead of an AI draft. These parts are filled in for each review:
+These parts are filled in for each review:
 
 | In the template | Becomes |
 |---|---|
@@ -153,11 +151,19 @@ Then click **Save** (or press Ctrl+Enter in the box). The review on screen is re
 | `{name}` | The reviewer's first name. Left out, with its comma, when their Google name is a username |
 | `{business}` | The business name from **Signed as** |
 
-For example: `Thank you so much for the {review}! We're happy to hear you had a great experience at {business}. We truly appreciate your support and look forward to welcoming you back again soon! 🧡`
+For example: `Thank you so much for the {review}, {name}! We're happy to hear you had a great experience at {business}. We truly appreciate your support and look forward to welcoming you back again soon! 🧡`
 
-With a template, **Rethink** picks another word for a 4-star review. To change one reply, type a direction first (such as `mention the eggrolls`) and the AI adjusts the template for that review only. Clear the template to go back to AI drafts.
+With a template, **Rethink** rewords the middle again and picks another word for a 4-star review. To steer one reply, type a direction first (such as `mention the eggrolls`).
 
-**Skip** passes over reviews by star rating, for example `reviews of 3 stars or less`. Those reviews are never drafted: in Google's "Reply to reviews" pop-up the extension presses Skip for you, and in the reviews list it moves past them. Use this setting rather than writing a skip rule in the box, because the AI only writes replies and can't choose which reviews you see.
+**Rules** are plain sentences, for example:
+
+```
+Skip reviews of 3 stars or less.
+End every reply with 🧡
+Casual and upbeat, like talking to a regular.
+```
+
+A sentence about skipping reviews by stars (`Skip reviews of 3 stars or less`, `skip anything below 4 stars`) is handled by the extension: those reviews are never drafted. In Google's "Reply to reviews" pop-up it presses Skip for you, and in the reviews list it moves past them. After saving, the panel says what it understood, such as `Skipping reviews of 3 stars or less`. The other rules go to the AI when it writes a reply, and when one conflicts with a built-in rule (the built-in rules say no emojis, for example), yours wins.
 
 Short, concrete rules work best. The model runs on this computer and is small, so it follows `End every reply with 🧡` reliably but can drift on vague ones like `be more fun`. If a draft misses a rule, click **Rethink**. A rule to end every reply with an emoji is always applied, and emoji named in words (`orange heart`, `thumbs up`, `smiley`) are turned into the emoji itself.
 
@@ -169,7 +175,6 @@ Rules are stored in this Chrome profile. With one Chrome profile per business (b
 
 - **Example replies.** Every draft request includes four short example replies, chosen to match the review's star rating and the business type. They cover restaurants, health, auto, salons, home services, hotels, retail, gyms, professional services and pets. They live in `examples.js`, so add or edit them freely.
 - **It learns from your edits.** When you change a draft before posting, the reply you posted is saved and used as an example for that business's future drafts. It's also used, less often, for other businesses in the same industry. Drafts you post unchanged aren't saved, so it never learns from its own writing. The panel shows how many replies it has learned.
-- **It can learn from replies you already posted.** Open the business's reviews list (the **Replied** tab shows them all), open **Tone and rules** in the panel, and click **Learn from replies on this page**. Each posted reply is saved as an example for that business, together with the review it answered, so drafts follow the way you already reply. It keeps up to 40 replies per business; replies you edit in the panel always stay ahead of these.
 - **Stock phrases are blocked.** Drafts containing phrases like "we're thrilled" or "we take all feedback seriously" are rewritten automatically. The list is at the bottom of `examples.js`.
 - **Privacy for health and legal businesses.** For dentists, doctors, lawyers, accountants and similar businesses, replies never confirm that the reviewer is a patient or client.
 

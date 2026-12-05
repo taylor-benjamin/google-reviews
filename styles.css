@@ -116,13 +116,16 @@ input[type="text"] {
   resize: vertical;
 }
 
-.template-label {
+.field-label {
   display: block;
   margin-top: 8px;
+  color: #3c4043;
 }
 
 .hint {
+  margin: 4px 0 0;
   color: #80868b;
+  font-size: 11px;
 }
 
 .template-input {
@@ -139,24 +142,6 @@ input[type="text"] {
   resize: vertical;
 }
 
-.skip-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 6px;
-}
-
-.skip-input {
-  flex: 1;
-  min-width: 0;
-  padding: 5px 6px;
-  border: 1px solid #dadce0;
-  border-radius: 6px;
-  font: inherit;
-  color: #202124;
-  background: #fff;
-}
-
 .rules-actions {
   display: flex;
   align-items: center;
@@ -167,11 +152,6 @@ input[type="text"] {
 
 .rules-saved {
   color: #80868b;
-}
-
-.learn-page {
-  margin-right: auto;
-  font-size: 12px;
 }
 
 .response {
@@ -188,7 +168,6 @@ input[type="text"] {
 .response:focus,
 .rules-input:focus,
 .template-input:focus,
-.skip-input:focus,
 input[type="text"]:focus {
   outline: 2px solid #1a73e8;
   outline-offset: -1px;

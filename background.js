@@ -219,9 +219,7 @@ function buildMessages(input, examples) {
     messages.push({ role: "assistant", content: e.source === "builtin" ? `${reply}\n\n${signoff}` : reply });
   }
   let last = reviewMessage({ rating: input.rating, reviewer: input.reviewer, review: input.text });
-  if (input.previousDraft && (input.template || "").trim()) {
-    last += `\n\nThe owner's standard reply for this review is: "${input.previousDraft}"\nChange it only as the direction below says. Keep everything else word for word, and add no sign-off.`;
-  } else if (input.previousDraft) {
+  if (input.previousDraft) {
     last += `\n\nA previous reply was rejected. Write a noticeably different, better one.\nRejected reply: "${input.previousDraft}"`;
   }
   if (input.direction) last += `\n\nDirection for this reply: ${input.direction}`;
@@ -280,8 +278,8 @@ const REVIEW_WORDS = ["great", "wonderful", "awesome", "amazing", "fantastic", "
 //              "review" otherwise
 //   {name}     the reviewer's first name; left out, with its comma, for usernames
 //   {business} the business name
-function fillTemplate(template, { rating, reviewer, business, avoid = "" }) {
-  const rest = template.replace(/\{[^}]*\}/g, " ").toLowerCase();
+function fillTemplate(template, { rating, reviewer, business, avoid = "", context = "" }) {
+  const rest = `${template} ${context}`.replace(/\{[^}]*\}/g, " ").toLowerCase();
   let words = REVIEW_WORDS.filter((w) => !new RegExp(`\\b${w}\\b`).test(rest));
   if (!words.length) words = REVIEW_WORDS;
   // On Rethink, pick a different word than the one in the previous draft.
@@ -302,14 +300,92 @@ function fillTemplate(template, { rating, reviewer, business, avoid = "" }) {
   return t.trim();
 }
 
-async function draftReply(input) {
-  // A business with a template gets it exactly, filled in. The model is only used
-  // when the user types a direction for Rethink.
-  const template = (input.template || "").trim();
-  if (template && !input.direction) {
-    return fillTemplate(template, { ...input, avoid: input.previousDraft });
+const TRAILING_EMOJI = /[\s\p{Extended_Pictographic}♥️‍]+$/u;
+
+// A reply built from the business's template:
+//   - sentences with {review} or {name} are kept word for word, filled in
+//   - the other sentences are reworded a little by the model for each review
+//   - then the sign-off, "The <business> Team", and the template's closing emoji
+async function draftFromTemplate(template, input) {
+  let body = template.trim();
+  const emoji = (body.match(TRAILING_EMOJI) || [""])[0].trim();
+  body = body.replace(TRAILING_EMOJI, "");
+  body = body.replace(/\n+\s*the [^\n]* team\s*$/i, ""); // a sign-off written into the template
+  const parts = body.split(/(?<=[.!?])\s+/).map((x) => x.trim()).filter(Boolean);
+
+  // Reword each run of sentences that aren't kept as written.
+  const pieces = [];
+  let run = [];
+  const flush = async () => {
+    if (!run.length) return;
+    const base = fillTemplate(run.join(" "), input);
+    pieces.push({ text: await reword(base, input) });
+    run = [];
+  };
+  for (const p of parts) {
+    if (/\{(review|name)\}/i.test(p)) {
+      await flush();
+      pieces.push({ keep: p });
+    } else {
+      run.push(p);
+    }
   }
-  if (template && !input.previousDraft) input = { ...input, previousDraft: fillTemplate(template, input) };
+  await flush();
+
+  // Fill the kept sentences last, so {review} doesn't pick a word the rest now uses.
+  const reworded = pieces.filter((x) => x.text).map((x) => x.text).join(" ");
+  const opts = { ...input, avoid: input.previousDraft, context: reworded };
+  const text = pieces.map((x) => x.text ?? fillTemplate(x.keep, opts)).join(" ");
+  const signed = `${text}\n\nThe ${input.business} Team${emoji ? ` ${emoji}` : ""}`;
+  return enforceEnding(signed, input.rules);
+}
+
+// Reword the owner's standard sentences for one review, keeping the tone. Falls back
+// to the sentences as written if the model is unavailable or strays.
+async function reword(base, input) {
+  const stars = input.rating ? `${input.rating} stars` : "rating unknown";
+  // Rules about names and endings are handled around this text, not in it.
+  const own = ownerRules(input.rules).filter((r) => !/\b(end|ending|sign[- ]?off|name)\b/i.test(r));
+  const words = base.split(/\s+/).length;
+  const system = [
+    `You help the owner of ${input.business} reply to Google reviews. Every reply includes the owner's standard text. Reword it a little for this review so replies don't all read the same.`,
+    "",
+    "Rules:",
+    `- Keep the same meaning, warmth and tone. Use at most ${words + 6} words.`,
+    "- Change some words and phrases, but keep it simple and close to the original. Plain words, like the owner's.",
+    "- You may briefly mention one thing the reviewer actually said. Never add facts, promises, offers, prices or staff names.",
+    "- Don't thank them at the start and don't use their name. The reply already opens with both.",
+    `- Never use these phrases: ${self.GRR_SLOP.map((p) => `"${p.trim()}"`).join(", ")}.`,
+    "- No sign-off, emojis, hashtags, dashes or quotation marks.",
+    ...own.map((r) => `- ${r}`),
+    "- Output only the reworded text.",
+  ].join("\n");
+  let user = `Standard text: ${base}\n\nThe review (${stars}): ${input.text ? `"${input.text}"` : "(no text, rating only)"}`;
+  if (input.direction) user += `\n\nDirection for this reply: ${input.direction}`;
+  if (input.previousDraft) user += `\n\nWord it differently from this earlier version: ${input.previousDraft}`;
+
+  for (let i = 0; i < 3; i++) {
+    let out;
+    try {
+      out = await callOllama([{ role: "system", content: system }, { role: "user", content: user }], 0.8);
+    } catch {
+      return base;
+    }
+    out = out.replace(/\s*\n+\s*/g, " ").replace(TRAILING_EMOJI, "").trim();
+    const ok =
+      out.length >= base.length * 0.5 &&
+      out.length <= base.length * 1.5 + 30 &&
+      !/^thank/i.test(out) &&
+      !/\bteam\s*$/i.test(out) &&
+      !slopIn(out).length;
+    if (ok) return /[.!?]$/.test(out) ? out : `${out}.`;
+  }
+  return base;
+}
+
+async function draftReply(input) {
+  const template = (input.template || "").trim();
+  if (template) return draftFromTemplate(template, input);
 
   const examples = await pickExamples({ ...input, industry: industryOf(input.businessType) });
   const messages = buildMessages(input, examples);

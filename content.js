@@ -389,39 +389,6 @@
     return reply.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(business)}(?![\\p{L}\\p{N}])`, "giu"), "{{BUSINESS}}");
   }
 
-  // Save the replies already posted on this page as examples for this business,
-  // each with the review it answered. Replies the user edited in the panel are kept
-  // ahead of these, since they're the most recent word on how replies should sound.
-  async function learnFromPage() {
-    const found = [];
-    for (const card of findCards()) {
-      if (!hasOwnerReply(card)) continue;
-      const reply = cleanText(qsFirst(card, S.ownerReplyBody));
-      if (!reply) continue;
-      found.push({
-        id: reviewId(card),
-        type: businessType,
-        rating: readRating(card),
-        reviewer: readReviewer(card),
-        review: extractText(card).slice(0, 500),
-        reply: asTemplate(reply),
-        at: Date.now(),
-        fromPage: true,
-      });
-    }
-    if (!found.length) {
-      setStatus("No posted replies found here. Open the reviews list (its Replied tab shows them all), then try again.", "error");
-      return;
-    }
-    const ids = new Set(found.map((e) => e.id));
-    const { learned = {} } = await chrome.storage.local.get("learned");
-    const old = (learned[placeKey()] || []).filter((e) => !ids.has(e.id));
-    learned[placeKey()] = [...old.filter((e) => !e.fromPage), ...found, ...old.filter((e) => e.fromPage)].slice(0, MAX_LEARNED);
-    await chrome.storage.local.set({ learned });
-    renderLearned();
-    setStatus(`Learned from ${found.length} posted repl${found.length === 1 ? "y" : "ies"} on this page.`, "ok");
-  }
-
   async function renderLearned() {
     if (!ui) return;
     const { learned = {} } = await chrome.storage.local.get("learned");
@@ -599,23 +566,16 @@
           </label>
           <details class="rules">
             <summary>Tone and rules <span class="rules-state"></span></summary>
-            <textarea class="rules-input" rows="4" aria-label="Tone and rules for this business"
-              placeholder="One per line, for this business only. For example:&#10;Casual and upbeat.&#10;End every reply with 🧡"></textarea>
-            <label class="template-label">Reply template <span class="hint">(optional: used word for word)</span>
-              <textarea class="template-input" rows="4" aria-label="Reply template for this business"
-                placeholder="Thank you so much for the {review}! We're happy to hear you had a great experience at {business}. 🧡&#10;&#10;{review}: 5-star review, or great review for 4 stars&#10;{name}: first name, left out for usernames"></textarea>
+            <label class="field-label">Reply template
+              <textarea class="template-input" rows="3" aria-label="Reply template for this business"
+                placeholder="Empty: the AI writes each reply"></textarea>
             </label>
-            <label class="skip-row">Skip
-              <select class="skip-input" aria-label="Reviews to skip">
-                <option value="0">no reviews</option>
-                <option value="1">1-star reviews</option>
-                <option value="2">reviews of 2 stars or less</option>
-                <option value="3">reviews of 3 stars or less</option>
-                <option value="4">reviews of 4 stars or less</option>
-              </select>
+            <p class="hint">Sentences with {review} or {name} stay as written; the rest is reworded a little each time, then signed "The … Team". {review}: "5-star review" or "great review" · {name}: first name · {business}: business name</p>
+            <label class="field-label">Rules
+              <textarea class="rules-input" rows="3" aria-label="Rules for this business"
+                placeholder="For example: Skip reviews of 3 stars or less."></textarea>
             </label>
             <div class="rules-actions">
-              <button class="link learn-page" data-act="learn-page" title="Use the replies already posted on this page as examples">Learn from replies on this page</button>
               <span class="rules-saved" role="status"></span>
               <button data-act="save-rules">Save</button>
             </div>
@@ -652,7 +612,6 @@
       rulesState: $(".rules-state"),
       rulesSaved: $(".rules-saved"),
       template: $(".template-input"),
-      skip: $(".skip-input"),
       learned: $(".learned"),
       learnedCount: $(".learned-count"),
       review: $(".review"),
@@ -680,7 +639,6 @@
       if (act === "reply") postReply();
       if (act === "forget") forgetLearned();
       if (act === "save-rules") saveRules(true);
-      if (act === "learn-page") learnFromPage();
       if (act === "restart") {
         pos = -1;
         goNext();
@@ -711,8 +669,6 @@
     ui.rules.addEventListener("input", unsaved);
     ui.template.addEventListener("input", unsaved);
     ui.template.addEventListener("change", () => saveRules(false));
-    ui.skip.addEventListener("input", unsaved);
-    ui.skip.addEventListener("change", () => saveRules(false));
     ui.rules.addEventListener("change", () => saveRules(false));
     for (const box of [ui.rules, ui.template]) {
       box.addEventListener("keydown", (e) => {
@@ -808,11 +764,17 @@
     if (!rulesLoaded) {
       rulesLoaded = true;
       rules = await loadSetting("rules", () => "");
-      skipAtOrBelow = Number(await loadSetting("skips", () => 0)) || 0;
+      // Older versions kept the star filter in a separate setting: write it into the rules.
+      const oldSkip = Number(await loadSetting("skips", () => 0)) || 0;
+      if (oldSkip && !readSkip(rules)) {
+        rules = `${rules}\nSkip reviews of ${oldSkip} star${oldSkip === 1 ? "" : "s"} or less.`.trim();
+        await saveSetting("rules", rules);
+        await saveSetting("skips", 0);
+      }
+      skipAtOrBelow = readSkip(rules);
       template = await loadSetting("templates", () => "");
       ui.template.value = template;
       ui.rules.value = rules;
-      ui.skip.value = String(skipAtOrBelow);
       renderRules();
     }
     renderLearned();
@@ -824,24 +786,61 @@
     if (ui) ui.host.hidden = true;
   }
 
-  // The summary line says whether this business has rules, so they're not forgotten.
-  function renderRules() {
-    if (!ui) return;
-    const n = (rules ? rules.split("\n").filter((l) => l.trim()).length : 0) + (skipAtOrBelow ? 1 : 0) + (template ? 1 : 0);
-    ui.rulesState.textContent = n ? `(${n})` : "(none)";
+  // Rules split into sentences, each line on its own.
+  const sentences = (text) =>
+    (text || "")
+      .split("\n")
+      .flatMap((line) => line.split(/(?<=[.!?])\s+/))
+      .map((x) => x.trim())
+      .filter(Boolean);
+
+  // A sentence asking to skip reviews by stars: "Skip any reviews that are 3 stars
+  // or less", "skip reviews below 4 stars", "skip 1-star reviews".
+  function skipOf(sentence) {
+    if (!/\bskip/i.test(sentence)) return 0;
+    let m = sentence.match(/\b([1-4])[\s-]*stars?\b.*?\b(?:or|and)\s+(?:less|fewer|lower|below|under)\b/i);
+    if (m) return Number(m[1]);
+    m = sentence.match(/\b(?:below|under|less than|fewer than|lower than)\s+([2-5])[\s-]*stars?\b/i);
+    if (m) return Number(m[1]) - 1;
+    m = sentence.match(/\b1[\s-]*star\b/i);
+    return m ? 1 : 0;
   }
 
-  // Save this business's rules. With `redraft`, apply them to the review on screen:
-  // move past it if it's now skipped, or redraft it unless the user already edited it.
+  // The star filter the rules ask for (0: none). The highest one wins.
+  const readSkip = (text) => Math.max(0, ...sentences(text).map(skipOf));
+
+  // The rules the AI gets: skip sentences are handled by the extension, not the writing.
+  const rulesForAI = (text) =>
+    (text || "")
+      .split("\n")
+      .map((line) => line.split(/(?<=[.!?])\s+/).filter((x) => !skipOf(x)).join(" ").trim())
+      .filter(Boolean)
+      .join("\n");
+
+  // The summary line says what's set for this business, in words, so it's clear what
+  // the extension understood.
+  function renderRules() {
+    if (!ui) return;
+    const parts = [];
+    if (template) parts.push("template");
+    if (skipAtOrBelow) parts.push(`skips ${skipAtOrBelow}★${skipAtOrBelow < 5 && skipAtOrBelow > 1 ? " or less" : ""}`);
+    const n = sentences(rulesForAI(rules)).length;
+    if (n) parts.push(`${n} rule${n === 1 ? "" : "s"}`);
+    ui.rulesState.textContent = parts.length ? `(${parts.join(", ")})` : "(none)";
+  }
+
+  // Save this business's template and rules. With `redraft`, apply them to the review
+  // on screen: move past it if it's now skipped, or redraft it unless the user edited it.
   async function saveRules(redraft) {
     rules = ui.rules.value.trim();
-    skipAtOrBelow = Number(ui.skip.value) || 0;
+    skipAtOrBelow = readSkip(rules);
     template = ui.template.value.trim();
     await saveSetting("templates", template);
     await saveSetting("rules", rules);
-    await saveSetting("skips", skipAtOrBelow);
     renderRules();
-    ui.rulesSaved.textContent = "Saved";
+    ui.rulesSaved.textContent = skipAtOrBelow
+      ? `Saved. Skipping reviews of ${skipAtOrBelow} star${skipAtOrBelow === 1 ? "" : "s"}${skipAtOrBelow > 1 ? " or less" : ""}.`
+      : "Saved";
     if (!redraft || !current || current.done) return;
     if (skippedByRating(current.card)) {
       setStatus(`Saved. Skipping this ${current.rating}-star review…`, "ok");
@@ -1102,7 +1101,7 @@
         type: "draft",
         business: business || "our business",
         businessType,
-        rules,
+        rules: rulesForAI(rules),
         template,
         placeKey: placeKey(),
         rating: target.rating,
