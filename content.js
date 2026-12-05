@@ -570,6 +570,7 @@
   let business = "";
   let businessType = "";
   let rules = ""; // the owner's tone and rules for this business, one per line
+  let template = ""; // this business's reply template, used word for word when set
   let skipAtOrBelow = 0; // skip reviews with this many stars or fewer (0: skip none)
   let rulesLoaded = false;
   let ui = null;
@@ -600,6 +601,10 @@
             <summary>Tone and rules <span class="rules-state"></span></summary>
             <textarea class="rules-input" rows="4" aria-label="Tone and rules for this business"
               placeholder="One per line, for this business only. For example:&#10;Casual and upbeat.&#10;End every reply with 🧡"></textarea>
+            <label class="template-label">Reply template <span class="hint">(optional: used word for word)</span>
+              <textarea class="template-input" rows="4" aria-label="Reply template for this business"
+                placeholder="Thank you so much for the {review}! We're happy to hear you had a great experience at {business}. 🧡&#10;&#10;{review}: 5-star review, or great review for 4 stars&#10;{name}: first name, left out for usernames"></textarea>
+            </label>
             <label class="skip-row">Skip
               <select class="skip-input" aria-label="Reviews to skip">
                 <option value="0">no reviews</option>
@@ -646,6 +651,7 @@
       rules: $(".rules-input"),
       rulesState: $(".rules-state"),
       rulesSaved: $(".rules-saved"),
+      template: $(".template-input"),
       skip: $(".skip-input"),
       learned: $(".learned"),
       learnedCount: $(".learned-count"),
@@ -703,12 +709,16 @@
     // quietly whenever the box loses focus, so nothing typed is lost.
     const unsaved = () => (ui.rulesSaved.textContent = "Not saved yet");
     ui.rules.addEventListener("input", unsaved);
+    ui.template.addEventListener("input", unsaved);
+    ui.template.addEventListener("change", () => saveRules(false));
     ui.skip.addEventListener("input", unsaved);
     ui.skip.addEventListener("change", () => saveRules(false));
     ui.rules.addEventListener("change", () => saveRules(false));
-    ui.rules.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) saveRules(true);
-    });
+    for (const box of [ui.rules, ui.template]) {
+      box.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) saveRules(true);
+      });
+    }
     makeDraggable(ui.panel, root.querySelector("header"));
     // Keep Google's keyboard shortcuts from firing while typing in the panel.
     for (const ev of ["keydown", "keyup", "keypress"]) {
@@ -799,6 +809,8 @@
       rulesLoaded = true;
       rules = await loadSetting("rules", () => "");
       skipAtOrBelow = Number(await loadSetting("skips", () => 0)) || 0;
+      template = await loadSetting("templates", () => "");
+      ui.template.value = template;
       ui.rules.value = rules;
       ui.skip.value = String(skipAtOrBelow);
       renderRules();
@@ -815,7 +827,7 @@
   // The summary line says whether this business has rules, so they're not forgotten.
   function renderRules() {
     if (!ui) return;
-    const n = (rules ? rules.split("\n").filter((l) => l.trim()).length : 0) + (skipAtOrBelow ? 1 : 0);
+    const n = (rules ? rules.split("\n").filter((l) => l.trim()).length : 0) + (skipAtOrBelow ? 1 : 0) + (template ? 1 : 0);
     ui.rulesState.textContent = n ? `(${n})` : "(none)";
   }
 
@@ -824,6 +836,8 @@
   async function saveRules(redraft) {
     rules = ui.rules.value.trim();
     skipAtOrBelow = Number(ui.skip.value) || 0;
+    template = ui.template.value.trim();
+    await saveSetting("templates", template);
     await saveSetting("rules", rules);
     await saveSetting("skips", skipAtOrBelow);
     renderRules();
@@ -1089,6 +1103,7 @@
         business: business || "our business",
         businessType,
         rules,
+        template,
         placeKey: placeKey(),
         rating: target.rating,
         reviewer: target.reviewer,

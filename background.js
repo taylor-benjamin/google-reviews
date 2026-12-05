@@ -219,7 +219,9 @@ function buildMessages(input, examples) {
     messages.push({ role: "assistant", content: e.source === "builtin" ? `${reply}\n\n${signoff}` : reply });
   }
   let last = reviewMessage({ rating: input.rating, reviewer: input.reviewer, review: input.text });
-  if (input.previousDraft) {
+  if (input.previousDraft && (input.template || "").trim()) {
+    last += `\n\nThe owner's standard reply for this review is: "${input.previousDraft}"\nChange it only as the direction below says. Keep everything else word for word, and add no sign-off.`;
+  } else if (input.previousDraft) {
     last += `\n\nA previous reply was rejected. Write a noticeably different, better one.\nRejected reply: "${input.previousDraft}"`;
   }
   if (input.direction) last += `\n\nDirection for this reply: ${input.direction}`;
@@ -267,7 +269,48 @@ async function callOllama(messages, temperature) {
 
 const slopIn = (text) => self.GRR_SLOP.filter((p) => text.toLowerCase().includes(p));
 
+// ---------- Reply template ----------
+
+// Words for {review} on 4-star reviews ("the wonderful review"), so it doesn't read
+// the same every time. Words the template already uses elsewhere are left out.
+const REVIEW_WORDS = ["great", "wonderful", "awesome", "amazing", "fantastic", "kind"];
+
+// Fill a business's reply template:
+//   {review}   "5-star review" for 5 stars, "great review" (or a synonym) for 4,
+//              "review" otherwise
+//   {name}     the reviewer's first name; left out, with its comma, for usernames
+//   {business} the business name
+function fillTemplate(template, { rating, reviewer, business, avoid = "" }) {
+  const rest = template.replace(/\{[^}]*\}/g, " ").toLowerCase();
+  let words = REVIEW_WORDS.filter((w) => !new RegExp(`\\b${w}\\b`).test(rest));
+  if (!words.length) words = REVIEW_WORDS;
+  // On Rethink, pick a different word than the one in the previous draft.
+  const fresh = words.filter((w) => !new RegExp(`\\b${w} review\\b`, "i").test(avoid));
+  if (fresh.length) words = fresh;
+  const word = words[Math.floor(Math.random() * words.length)];
+  const review = rating === 5 ? "5-star review" : rating === 4 ? `${word} review` : "review";
+
+  let t = template.replace(/\{review\}/gi, review).replace(/\{business\}/gi, business || "");
+  const first = firstName(reviewer);
+  if (first) {
+    t = t.replace(/\{name\}/gi, first);
+  } else {
+    // "{name}, thanks" -> "Thanks";  "Thanks, {name}!" -> "Thanks!"
+    t = t.replace(/^\s*\{name\}\s*[,!.]?\s*(\p{L})/iu, (_, c) => c.toUpperCase());
+    t = t.replace(/[ \t]*,?[ \t]*\{name\}/gi, "");
+  }
+  return t.trim();
+}
+
 async function draftReply(input) {
+  // A business with a template gets it exactly, filled in. The model is only used
+  // when the user types a direction for Rethink.
+  const template = (input.template || "").trim();
+  if (template && !input.direction) {
+    return fillTemplate(template, { ...input, avoid: input.previousDraft });
+  }
+  if (template && !input.previousDraft) input = { ...input, previousDraft: fillTemplate(template, input) };
+
   const examples = await pickExamples({ ...input, industry: industryOf(input.businessType) });
   const messages = buildMessages(input, examples);
   let text = await callOllama(messages, input.previousDraft ? 0.95 : 0.75);

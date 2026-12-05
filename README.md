@@ -145,6 +145,18 @@ Casual and upbeat, like talking to a regular.
 
 Then click **Save** (or press Ctrl+Enter in the box). The review on screen is redrafted with the new rules, unless you've already edited its reply. The rules are saved for that business only and used for every draft, so a dentist and a wing shop can sound completely different. When one of your rules conflicts with a built-in rule (the built-in rules say no emojis, for example), yours wins. The summary line shows how many rules a business has, or `(none)`.
 
+**Reply template** (optional) makes every reply your exact wording instead of an AI draft. These parts are filled in for each review:
+
+| In the template | Becomes |
+|---|---|
+| `{review}` | `5-star review` for 5 stars; for 4 stars `great review`, or a synonym such as `wonderful review` (words your template already uses are skipped, so it won't say "great" twice); just `review` otherwise |
+| `{name}` | The reviewer's first name. Left out, with its comma, when their Google name is a username |
+| `{business}` | The business name from **Signed as** |
+
+For example: `Thank you so much for the {review}! We're happy to hear you had a great experience at {business}. We truly appreciate your support and look forward to welcoming you back again soon! 🧡`
+
+With a template, **Rethink** picks another word for a 4-star review. To change one reply, type a direction first (such as `mention the eggrolls`) and the AI adjusts the template for that review only. Clear the template to go back to AI drafts.
+
 **Skip** passes over reviews by star rating, for example `reviews of 3 stars or less`. Those reviews are never drafted: in Google's "Reply to reviews" pop-up the extension presses Skip for you, and in the reviews list it moves past them. Use this setting rather than writing a skip rule in the box, because the AI only writes replies and can't choose which reviews you see.
 
 Short, concrete rules work best. The model runs on this computer and is small, so it follows `End every reply with 🧡` reliably but can drift on vague ones like `be more fun`. If a draft misses a rule, click **Rethink**. A rule to end every reply with an emoji is always applied, and emoji named in words (`orange heart`, `thumbs up`, `smiley`) are turned into the emoji itself.
