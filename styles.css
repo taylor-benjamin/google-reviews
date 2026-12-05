@@ -116,6 +116,36 @@ input[type="text"] {
   resize: vertical;
 }
 
+.skip-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.skip-input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 6px;
+  border: 1px solid #dadce0;
+  border-radius: 6px;
+  font: inherit;
+  color: #202124;
+  background: #fff;
+}
+
+.rules-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.rules-saved {
+  color: #80868b;
+}
+
 .response {
   min-height: 96px;
   padding: 8px;
@@ -129,6 +159,7 @@ input[type="text"] {
 
 .response:focus,
 .rules-input:focus,
+.skip-input:focus,
 input[type="text"]:focus {
   outline: 2px solid #1a73e8;
   outline-offset: -1px;

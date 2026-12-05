@@ -530,6 +530,8 @@
   let business = "";
   let businessType = "";
   let rules = ""; // the owner's tone and rules for this business, one per line
+  let skipAtOrBelow = 0; // skip reviews with this many stars or fewer (0: skip none)
+  let rulesLoaded = false;
   let ui = null;
 
   // ---------- Panel ----------
@@ -558,6 +560,19 @@
             <summary>Tone and rules <span class="rules-state"></span></summary>
             <textarea class="rules-input" rows="4" aria-label="Tone and rules for this business"
               placeholder="One per line, for this business only. For example:&#10;Casual and upbeat.&#10;End every reply with 🧡"></textarea>
+            <label class="skip-row">Skip
+              <select class="skip-input" aria-label="Reviews to skip">
+                <option value="0">no reviews</option>
+                <option value="1">1-star reviews</option>
+                <option value="2">reviews of 2 stars or less</option>
+                <option value="3">reviews of 3 stars or less</option>
+                <option value="4">reviews of 4 stars or less</option>
+              </select>
+            </label>
+            <div class="rules-actions">
+              <span class="rules-saved" role="status"></span>
+              <button data-act="save-rules">Save</button>
+            </div>
           </details>
           <div class="review" hidden>
             <div class="meta"><span class="stars"></span><span class="who"></span></div>
@@ -589,6 +604,8 @@
       type: $(".type-input"),
       rules: $(".rules-input"),
       rulesState: $(".rules-state"),
+      rulesSaved: $(".rules-saved"),
+      skip: $(".skip-input"),
       learned: $(".learned"),
       learnedCount: $(".learned-count"),
       review: $(".review"),
@@ -615,6 +632,7 @@
       if (act === "next") goNext();
       if (act === "reply") postReply();
       if (act === "forget") forgetLearned();
+      if (act === "save-rules") saveRules(true);
       if (act === "restart") {
         pos = -1;
         goNext();
@@ -639,10 +657,15 @@
       businessType = ui.type.value.trim();
       saveSetting("types", businessType);
     });
-    ui.rules.addEventListener("change", () => {
-      rules = ui.rules.value.trim();
-      saveSetting("rules", rules);
-      renderRules();
+    // Rules are saved by the Save button (which also redrafts), by Ctrl+Enter, and
+    // quietly whenever the box loses focus, so nothing typed is lost.
+    const unsaved = () => (ui.rulesSaved.textContent = "Not saved yet");
+    ui.rules.addEventListener("input", unsaved);
+    ui.skip.addEventListener("input", unsaved);
+    ui.skip.addEventListener("change", () => saveRules(false));
+    ui.rules.addEventListener("change", () => saveRules(false));
+    ui.rules.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) saveRules(true);
     });
     makeDraggable(ui.panel, root.querySelector("header"));
     // Keep Google's keyboard shortcuts from firing while typing in the panel.
@@ -730,9 +753,12 @@
       businessType = await loadSetting("types", detectBusinessType);
       ui.type.value = businessType;
     }
-    if (!rules) {
+    if (!rulesLoaded) {
+      rulesLoaded = true;
       rules = await loadSetting("rules", () => "");
+      skipAtOrBelow = Number(await loadSetting("skips", () => 0)) || 0;
       ui.rules.value = rules;
+      ui.skip.value = String(skipAtOrBelow);
       renderRules();
     }
     renderLearned();
@@ -747,8 +773,36 @@
   // The summary line says whether this business has rules, so they're not forgotten.
   function renderRules() {
     if (!ui) return;
-    const n = rules ? rules.split("\n").filter((l) => l.trim()).length : 0;
+    const n = (rules ? rules.split("\n").filter((l) => l.trim()).length : 0) + (skipAtOrBelow ? 1 : 0);
     ui.rulesState.textContent = n ? `(${n})` : "(none)";
+  }
+
+  // Save this business's rules. With `redraft`, apply them to the review on screen:
+  // move past it if it's now skipped, or redraft it unless the user already edited it.
+  async function saveRules(redraft) {
+    rules = ui.rules.value.trim();
+    skipAtOrBelow = Number(ui.skip.value) || 0;
+    await saveSetting("rules", rules);
+    await saveSetting("skips", skipAtOrBelow);
+    renderRules();
+    ui.rulesSaved.textContent = "Saved";
+    if (!redraft || !current || current.done) return;
+    if (skippedByRating(current.card)) {
+      setStatus(`Saved. Skipping this ${current.rating}-star review…`, "ok");
+      return goNext();
+    }
+    if (norm(ui.response.value) === norm(current.draft)) {
+      generate();
+    } else {
+      setStatus("Saved. You've edited this reply, so click Rethink to redraft it with the new rules.", "ok");
+    }
+  }
+
+  // Reviews the business's Skip setting passes over. Unknown ratings are never skipped.
+  function skippedByRating(card) {
+    if (!skipAtOrBelow) return false;
+    const r = readRating(card);
+    return r != null && r <= skipAtOrBelow;
   }
 
   function setStatus(msg, kind = "info") {
@@ -805,7 +859,7 @@
     const counter = current && popupCounter(current.card);
     if (counter) return Math.max(0, counter[1] - counter[0]);
     return findCards().filter((c) => {
-      if (!canReply(c)) return false;
+      if (!canReply(c) || skippedByRating(c)) return false;
       const i = trail.indexOf(reviewId(c));
       return i === -1 || i > pos;
     }).length;
@@ -865,28 +919,51 @@
 
     for (let i = pos + 1; i < trail.length; i++) {
       const c = openCard(trail[i]);
-      if (c) {
+      if (c && !skippedByRating(c)) {
         pos = i;
         return showCard(c, my);
       }
     }
 
     let card = null;
-    for (let attempt = 0; attempt < 3 && !card; attempt++) {
-      card = findCards().find((c) => canReply(c) && !trail.includes(reviewId(c)));
-      if (!card && !(await loadMore())) break;
+    let passed = 0; // reviews passed over by the Skip setting
+    for (let attempt = 0; attempt < 3 && !card; ) {
+      const cards = findCards();
+      card = cards.find((c) => canReply(c) && !trail.includes(reviewId(c)) && !skippedByRating(c));
+      if (card) break;
+      // The Search pop-up shows one review at a time: press its Skip to get past
+      // a review the setting skips. Skip never posts anything.
+      const popup = cards.find((c) => canReply(c) && skippedByRating(c) && popupCounter(c));
+      const skipBtn = popup && findButtonByText(popup, S.cancelButtonText);
+      if (skipBtn && passed < 200) {
+        passed++;
+        setStatus(`Skipping reviews of ${skipAtOrBelow} star${skipAtOrBelow === 1 ? "" : "s"} or less (${passed})…`, "busy");
+        const id = reviewId(popup);
+        skipBtn.click();
+        await waitToMoveOn({ card: popup, id });
+        if (my !== gen) return;
+        continue;
+      }
+      attempt++;
+      if (!(await loadMore())) break;
       if (my !== gen) return;
     }
 
     if (!card) {
       pos = trail.length;
       renderReview();
-      const skippedCount = trail.filter(openCard).length;
+      const skippedCount = trail.filter((id) => {
+        const c = openCard(id);
+        return c && !skippedByRating(c);
+      }).length;
+      const lowRated = findCards().some((c) => canReply(c) && skippedByRating(c));
       if (skippedCount) {
         setStatus(`No more unanswered reviews. You skipped ${skippedCount}.`, "done");
         ui.restart.hidden = false;
       } else if (!findCards().length) {
         setStatus("No reviews found on this page. Open the business's Reviews list.", "error");
+      } else if (lowRated || passed) {
+        setStatus("No unanswered reviews left that this business's Skip setting allows.", "done");
       } else {
         setStatus("No unanswered reviews found. All caught up.", "done");
       }

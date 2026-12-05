@@ -122,7 +122,7 @@ The panel appears in the bottom right corner and the first draft shows up in a f
 |---|---|
 | **Signed as** | The name replies are signed with. It's read from the page; correct it if it's wrong and it's remembered for that business. |
 | **Type** | What kind of business it is, such as `Dentist` or `Pizza restaurant`. Used to pick example replies from the same industry. Filled in from the page when Google shows it. |
-| **Tone and rules** | Click to open. Your own rules for this business, one per line. See below. |
+| **Tone and rules** | Click to open. Your own rules for this business, one per line, and which star ratings to skip. Click **Save**. See below. |
 | **Response** | The draft. Edits here are copied into Google's reply box as you type, and edits in Google's box show up here. |
 | **Rethink** | Writes a different draft. Type a direction first if you like, such as `more apologetic` or `mention the new menu`. |
 | **Previous** | Goes back to a review you skipped. Whatever was in its reply box comes back too. |
@@ -143,9 +143,11 @@ Always use the customer's first name.
 Casual and upbeat, like talking to a regular.
 ```
 
-They're saved for that business only and used for every draft, so a dentist and a wing shop can sound completely different. When one of your rules conflicts with a built-in rule (the built-in rules say no emojis, for example), yours wins. The summary line shows how many rules a business has, or `(none)`.
+Then click **Save** (or press Ctrl+Enter in the box). The review on screen is redrafted with the new rules, unless you've already edited its reply. The rules are saved for that business only and used for every draft, so a dentist and a wing shop can sound completely different. When one of your rules conflicts with a built-in rule (the built-in rules say no emojis, for example), yours wins. The summary line shows how many rules a business has, or `(none)`.
 
-Short, concrete rules work best. The model runs on this computer and is small, so it follows `End every reply with 🧡` reliably but can drift on vague ones like `be more fun`. If a draft misses a rule, click **Rethink**.
+**Skip** passes over reviews by star rating, for example `reviews of 3 stars or less`. Those reviews are never drafted: in Google's "Reply to reviews" pop-up the extension presses Skip for you, and in the reviews list it moves past them. Use this setting rather than writing a skip rule in the box, because the AI only writes replies and can't choose which reviews you see.
+
+Short, concrete rules work best. The model runs on this computer and is small, so it follows `End every reply with 🧡` reliably but can drift on vague ones like `be more fun`. If a draft misses a rule, click **Rethink**. A rule to end every reply with an emoji is always applied, and emoji named in words (`orange heart`, `thumbs up`, `smiley`) are turned into the emoji itself.
 
 Names are handled for you: a reply only ever uses the reviewer's first name when their Google name looks like a real name (`Tiffany M.`, `Gage Cotter`). Usernames like `jdog2003` or `WingLover99` are never used, with or without a rule.
 

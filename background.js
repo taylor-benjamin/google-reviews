@@ -115,12 +115,60 @@ function reviewMessage({ rating, reviewer, review }) {
   return `${stars} from ${who}:\n${body}`;
 }
 
+// Emoji people name in words. Given only the words, the small model types them out
+// ("Orange heart") or picks the wrong one, so the emoji is added next to the name.
+const EMOJI_NAMES = [
+  [/\bred hearts?\b/i, "❤️"],
+  [/\borange hearts?\b/i, "🧡"],
+  [/\byellow hearts?\b/i, "💛"],
+  [/\bgreen hearts?\b/i, "💚"],
+  [/\bblue hearts?\b/i, "💙"],
+  [/\bpurple hearts?\b/i, "💜"],
+  [/\bpink hearts?\b/i, "🩷"],
+  [/\bblack hearts?\b/i, "🖤"],
+  [/\bwhite hearts?\b/i, "🤍"],
+  [/\bbrown hearts?\b/i, "🤎"],
+  [/\ban? heart( emoji)?\b/i, "❤️"],
+  [/\bsmiley( face)?\b|\bsmiling face\b/i, "😊"],
+  [/\bthumbs?[- ]up\b/i, "👍"],
+];
+const EMOJI_CHARS = /[\p{Extended_Pictographic}♥️‍]+/gu;
+
+function withEmoji(rule) {
+  for (const [re, emoji] of EMOJI_NAMES) {
+    if (re.test(rule) && !rule.includes(emoji)) return rule.replace(re, (m) => `${m} ${emoji}`);
+  }
+  return rule;
+}
+
 // The owner's tone and rules for this business: one per line in the panel.
 const ownerRules = (rules) =>
   (rules || "")
     .split("\n")
-    .map((l) => l.replace(/^\s*[-*•\d.)]+\s*/, "").trim())
+    .map((l) => withEmoji(l.replace(/^\s*[-*•\d.)]+\s*/, "").trim()))
     .filter(Boolean);
+
+// The emoji a rule says every reply must end with ("End every reply with 🧡"), or "".
+function requiredEnding(rules) {
+  for (const r of ownerRules(rules)) {
+    const m = r.match(/\bend(?:s|ing)?\b[^.;]*?\bwith\b([^.;]*)/i);
+    const emoji = m && (m[1].match(EMOJI_CHARS) || []).join("");
+    if (emoji) return emoji;
+  }
+  return "";
+}
+
+// Make sure the draft ends with that emoji. A last line that only names it in
+// words, or a stray emoji the model put there instead, is replaced.
+function enforceEnding(text, rules) {
+  const emoji = requiredEnding(rules);
+  if (!emoji || text.trimEnd().endsWith(emoji)) return text;
+  const lines = text.trimEnd().split("\n");
+  const last = lines.at(-1).trim();
+  if (EMOJI_NAMES.some(([re]) => re.test(last) && last.replace(re, "").replace(/\bemoji\b/i, "").trim() === "")) lines.pop();
+  const body = lines.join("\n").trimEnd().replace(/[\s\p{Extended_Pictographic}♥️‍]+$/u, "");
+  return `${body} ${emoji}`;
+}
 
 function systemPrompt({ business, businessType: type, industry, signoff, rules }) {
   const what = type ? `${business}, a ${type.toLowerCase()}` : business;
@@ -139,7 +187,7 @@ function systemPrompt({ business, businessType: type, industry, signoff, rules }
     lines.push("- Never confirm that the reviewer is a patient or client, and never mention details of their care or case.");
   }
   // A small model obeys "no emojis" over an owner's "end with 🧡", so drop it when they clash.
-  const wantsEmoji = ownerRules(rules).some((r) => /emoji|\p{Extended_Pictographic}/u.test(r));
+  const wantsEmoji = ownerRules(rules).some((r) => /emoji|emoticon|smiley|heart|\p{Extended_Pictographic}/iu.test(r));
   lines.push(
     `- Never use stock phrases like: ${self.GRR_SLOP.slice(0, 12).map((p) => `"${p.trim()}"`).join(", ")}.`,
     wantsEmoji ? "- No hashtags or dashes. At most one exclamation mark." : "- No emojis, hashtags or dashes. At most one exclamation mark.",
@@ -235,7 +283,7 @@ async function draftReply(input) {
     text = (await callOllama(retry, 0.75)) || text;
   }
   if (!text) throw new Error("Ollama returned an empty draft. Try Rethink.");
-  return text;
+  return enforceEnding(text, input.rules);
 }
 
 // Strip preambles, wrapping quotes and dashes that small models like to add.
