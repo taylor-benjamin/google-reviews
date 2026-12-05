@@ -87,6 +87,35 @@ input[type="text"] {
   background: #fff;
 }
 
+.rules {
+  margin-top: -4px;
+  color: #5f6368;
+  font-size: 12px;
+}
+
+.rules summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.rules-state {
+  color: #80868b;
+}
+
+.rules-input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border: 1px solid #dadce0;
+  border-radius: 6px;
+  font: inherit;
+  color: #202124;
+  background: #fff;
+  resize: vertical;
+}
+
 .response {
   min-height: 96px;
   padding: 8px;
@@ -99,6 +128,7 @@ input[type="text"] {
 }
 
 .response:focus,
+.rules-input:focus,
 input[type="text"]:focus {
   outline: 2px solid #1a73e8;
   outline-offset: -1px;

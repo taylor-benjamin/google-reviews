@@ -80,13 +80,49 @@ async function pickExamples({ rating, text, industry, placeKey }) {
 
 // ---------- Prompt ----------
 
+// The reviewer's first name if their display name looks like a real person's
+// ("Tiffany M.", "gage cotter"), or "" for usernames ("jdog2003", "WingLover99",
+// "xXsauceBossXx") and placeholders ("A Google User"). The model is told which,
+// because a small model can't reliably tell a name from a username.
+function firstName(reviewer) {
+  const name = (reviewer || "").trim();
+  if (!name || /^a google user$/i.test(name)) return "";
+  if (/[\d_@#|]|\p{Extended_Pictographic}/u.test(name)) return "";
+  const words = name.split(/\s+/);
+  if (words.length > 4) return "";
+  for (const w of words) {
+    if (!/^\p{L}[\p{L}'’-]*\.?$/u.test(w)) return "";
+    // camelCase ("WingLover") is a username; surnames like McDonald or DeShawn are not.
+    if (/\p{Ll}\p{Lu}/u.test(w) && !/^(Mc|Mac|De|Di|Da|La|Le|Van|Von|O['’])\p{Lu}/u.test(w)) return "";
+    if (w.length > 3 && w === w.toUpperCase()) return "";
+  }
+  // One lowercase word ("jdog") reads as a handle; "gage cotter" reads as a name.
+  if (words.length === 1 && words[0] === words[0].toLowerCase()) return "";
+  const first = words[0].replace(/\.$/, "");
+  if (first.length < 2) return ""; // just an initial
+  return first[0].toUpperCase() + first.slice(1);
+}
+
 function reviewMessage({ rating, reviewer, review }) {
   const stars = rating ? `${rating} star${rating === 1 ? "" : "s"}` : "Unknown rating";
   const body = review ? `"${review}"` : "(no text, rating only)";
-  return `${stars} from ${reviewer || "a customer"}:\n${body}`;
+  const first = firstName(reviewer);
+  const who = !reviewer
+    ? "a customer"
+    : first
+      ? `${reviewer} (first name: ${first})`
+      : `${reviewer} (a username, not a real name: don't use it)`;
+  return `${stars} from ${who}:\n${body}`;
 }
 
-function systemPrompt({ business, businessType: type, industry, signoff }) {
+// The owner's tone and rules for this business: one per line in the panel.
+const ownerRules = (rules) =>
+  (rules || "")
+    .split("\n")
+    .map((l) => l.replace(/^\s*[-*•\d.)]+\s*/, "").trim())
+    .filter(Boolean);
+
+function systemPrompt({ business, businessType: type, industry, signoff, rules }) {
   const what = type ? `${business}, a ${type.toLowerCase()}` : business;
   const lines = [
     `You reply to Google reviews as the owner of ${what}.`,
@@ -95,19 +131,29 @@ function systemPrompt({ business, businessType: type, industry, signoff }) {
     "Rules:",
     "- 1 to 3 short sentences, then the sign-off. A short review gets a short reply.",
     "- Mention one specific thing from the review in your own words. Don't repeat the review back.",
-    "- Use the reviewer's first name once if you know it.",
+    "- If a first name is given, use it once (the first name only). If the name is a username, use no name.",
     "- For a bad review: own the problem plainly, apologize once, and invite them to get in touch directly. Don't argue, explain or make excuses.",
     "- Never invent facts, policies, offers, refunds, discounts, staff names, phone numbers or emails. Only name staff the reviewer named.",
   ];
   if (self.GRR_PRIVATE_INDUSTRIES.includes(industry)) {
     lines.push("- Never confirm that the reviewer is a patient or client, and never mention details of their care or case.");
   }
+  // A small model obeys "no emojis" over an owner's "end with 🧡", so drop it when they clash.
+  const wantsEmoji = ownerRules(rules).some((r) => /emoji|\p{Extended_Pictographic}/u.test(r));
   lines.push(
     `- Never use stock phrases like: ${self.GRR_SLOP.slice(0, 12).map((p) => `"${p.trim()}"`).join(", ")}.`,
-    "- No emojis, hashtags or dashes. At most one exclamation mark.",
+    wantsEmoji ? "- No hashtags or dashes. At most one exclamation mark." : "- No emojis, hashtags or dashes. At most one exclamation mark.",
     `- End with this sign-off on its own line: ${signoff}`,
-    "- Output only the reply.",
   );
+  const own = ownerRules(rules);
+  if (own.length) {
+    lines.push(
+      "",
+      "The owner's own rules for this business. Follow every one of them in every reply. Where one conflicts with a rule above, the owner's rule wins:",
+      ...own.map((r) => `- ${r}`),
+    );
+  }
+  lines.push("", "Output only the reply.");
   return lines.join("\n");
 }
 
@@ -129,6 +175,10 @@ function buildMessages(input, examples) {
     last += `\n\nA previous reply was rejected. Write a noticeably different, better one.\nRejected reply: "${input.previousDraft}"`;
   }
   if (input.direction) last += `\n\nDirection for this reply: ${input.direction}`;
+  // Repeated here because a small model follows what's next to the review far
+  // better than the end of a long system prompt.
+  const own = ownerRules(input.rules);
+  if (own.length) last += `\n\nThe owner's rules for this reply:\n${own.map((r) => `- ${r}`).join("\n")}`;
   messages.push({ role: "user", content: last });
   return messages;
 }

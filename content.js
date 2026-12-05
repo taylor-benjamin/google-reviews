@@ -529,6 +529,7 @@
   let dismissed = false;
   let business = "";
   let businessType = "";
+  let rules = ""; // the owner's tone and rules for this business, one per line
   let ui = null;
 
   // ---------- Panel ----------
@@ -553,6 +554,11 @@
           <label class="biz">Type
             <input class="type-input" type="text" spellcheck="false" placeholder="e.g. Dentist, Pizza restaurant">
           </label>
+          <details class="rules">
+            <summary>Tone and rules <span class="rules-state"></span></summary>
+            <textarea class="rules-input" rows="4" aria-label="Tone and rules for this business"
+              placeholder="One per line, for this business only. For example:&#10;Casual and upbeat.&#10;End every reply with 🧡"></textarea>
+          </details>
           <div class="review" hidden>
             <div class="meta"><span class="stars"></span><span class="who"></span></div>
             <div class="snippet"></div>
@@ -581,6 +587,8 @@
       panel: $(".panel"),
       biz: $(".biz-input"),
       type: $(".type-input"),
+      rules: $(".rules-input"),
+      rulesState: $(".rules-state"),
       learned: $(".learned"),
       learnedCount: $(".learned-count"),
       review: $(".review"),
@@ -630,6 +638,11 @@
     ui.type.addEventListener("change", () => {
       businessType = ui.type.value.trim();
       saveSetting("types", businessType);
+    });
+    ui.rules.addEventListener("change", () => {
+      rules = ui.rules.value.trim();
+      saveSetting("rules", rules);
+      renderRules();
     });
     makeDraggable(ui.panel, root.querySelector("header"));
     // Keep Google's keyboard shortcuts from firing while typing in the panel.
@@ -717,6 +730,11 @@
       businessType = await loadSetting("types", detectBusinessType);
       ui.type.value = businessType;
     }
+    if (!rules) {
+      rules = await loadSetting("rules", () => "");
+      ui.rules.value = rules;
+      renderRules();
+    }
     renderLearned();
   }
 
@@ -724,6 +742,13 @@
     dismissed = true;
     gen++;
     if (ui) ui.host.hidden = true;
+  }
+
+  // The summary line says whether this business has rules, so they're not forgotten.
+  function renderRules() {
+    if (!ui) return;
+    const n = rules ? rules.split("\n").filter((l) => l.trim()).length : 0;
+    ui.rulesState.textContent = n ? `(${n})` : "(none)";
   }
 
   function setStatus(msg, kind = "info") {
@@ -944,6 +969,7 @@
         type: "draft",
         business: business || "our business",
         businessType,
+        rules,
         placeKey: placeKey(),
         rating: target.rating,
         reviewer: target.reviewer,

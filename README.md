@@ -122,6 +122,7 @@ The panel appears in the bottom right corner and the first draft shows up in a f
 |---|---|
 | **Signed as** | The name replies are signed with. It's read from the page; correct it if it's wrong and it's remembered for that business. |
 | **Type** | What kind of business it is, such as `Dentist` or `Pizza restaurant`. Used to pick example replies from the same industry. Filled in from the page when Google shows it. |
+| **Tone and rules** | Click to open. Your own rules for this business, one per line. See below. |
 | **Response** | The draft. Edits here are copied into Google's reply box as you type, and edits in Google's box show up here. |
 | **Rethink** | Writes a different draft. Type a direction first if you like, such as `more apologetic` or `mention the new menu`. |
 | **Previous** | Goes back to a review you skipped. Whatever was in its reply box comes back too. |
@@ -131,6 +132,24 @@ The panel appears in the bottom right corner and the first draft shows up in a f
 | **Forget** | Appears once replies have been learned. Clears what was learned for this business. |
 
 Drag the panel by its blue header to move it. Click **−** to shrink it to the header.
+
+### Tone and rules for each business
+
+Each business can have its own rules. Open **Tone and rules** in the panel and type them one per line, for example:
+
+```
+End every reply with 🧡
+Always use the customer's first name.
+Casual and upbeat, like talking to a regular.
+```
+
+They're saved for that business only and used for every draft, so a dentist and a wing shop can sound completely different. When one of your rules conflicts with a built-in rule (the built-in rules say no emojis, for example), yours wins. The summary line shows how many rules a business has, or `(none)`.
+
+Short, concrete rules work best. The model runs on this computer and is small, so it follows `End every reply with 🧡` reliably but can drift on vague ones like `be more fun`. If a draft misses a rule, click **Rethink**.
+
+Names are handled for you: a reply only ever uses the reviewer's first name when their Google name looks like a real name (`Tiffany M.`, `Gage Cotter`). Usernames like `jdog2003` or `WingLover99` are never used, with or without a rule.
+
+Rules are stored in this Chrome profile. With one Chrome profile per business (below), set each business's rules in its own profile.
 
 ### How it keeps replies sounding human
 
