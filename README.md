@@ -14,6 +14,22 @@ Nothing goes to an outside service. Drafts come from Ollama, which runs on this 
 
 ---
 
+## Quick install on a Mac (with automatic updates)
+
+1. Install Ollama: download it from [ollama.com/download](https://ollama.com/download), drag it into Applications and open it once.
+2. Open **Terminal** and run:
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/taylor-benjamin/google-reviews/main/install-mac.sh | bash
+   ```
+
+   It downloads the extension to `Documents/review-reply-helper`, lets it talk to Ollama (permanently), turns on automatic updates and downloads the AI model (about 5 GB, so this takes a while the first time). If it asks you to install Apple's command line tools, click Install and run the command again when that finishes.
+3. In Chrome, go to `chrome://extensions`, turn on **Developer mode** (top right), click **Load unpacked** and choose the `review-reply-helper` folder in Documents.
+
+That's it: skip to [Daily use](#daily-use). Updates arrive on their own (see [Updating](#updating-the-extension)). Each business's template and rules are saved in Chrome on that computer, so set them up there in **Tone and rules**.
+
+The numbered steps below are the same setup done by hand, for Windows or if you'd rather not run a script.
+
 ## 1. Install Ollama
 
 Ollama runs the AI model locally.
@@ -207,7 +223,13 @@ The panel says what happened:
 
 ## Updating the extension
 
-After replacing files in this folder, go to `chrome://extensions` and click the reload icon on the extension's card. If you use several Chrome profiles, do this in each one. Then refresh any open review pages.
+**Installed with the Mac script:** nothing to do. The Mac checks GitHub for a new version every 4 hours and at login. When one arrives, the extension reloads itself the next time it hasn't drafted anything for 15 minutes, so a review in progress is never cut off; restarting Chrome also picks it up. Refresh any Google review page that was already open. The update log is in `~/Library/Logs/review-reply-helper-update.log`. Don't edit files in that folder, since each update replaces them.
+
+**Installed by hand:** after replacing files in this folder, go to `chrome://extensions` and click the reload icon on the extension's card. If you use several Chrome profiles, do this in each one. Then refresh any open review pages.
+
+**Publishing an update** (for whoever maintains the code): raise `version` in `manifest.json`, for example `0.2.0` to `0.2.1`, and push to `main`. Computers set up with the Mac script reload only when that number changes.
+
+To turn automatic updates off on a Mac, run `launchctl unload ~/Library/LaunchAgents/review-reply-helper.update.plist`.
 
 ## When Google changes its layout
 

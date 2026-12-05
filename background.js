@@ -9,11 +9,41 @@ const EXAMPLES_PER_DRAFT = 4;
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === "draft") {
+    chrome.storage.local.set({ lastUsed: Date.now() });
     draftReply(msg)
       .then((text) => sendResponse({ ok: true, text }))
       .catch((err) => sendResponse({ ok: false, error: err.message }));
     return true; // keep the channel open for the async reply
   }
+});
+
+// ---------- Updates ----------
+
+// On a computer set up with install-mac.sh, a background job pulls new versions from
+// GitHub into this folder. Chrome keeps running the code it loaded until the extension
+// reloads, so reload when manifest.json on disk has a different version. Only when
+// it hasn't drafted anything for a while, so a review in progress is never cut off.
+const IDLE_BEFORE_RELOAD_MS = 15 * 60 * 1000;
+
+async function reloadIfUpdated() {
+  let onDisk;
+  try {
+    const res = await fetch(chrome.runtime.getURL("manifest.json"), { cache: "no-store" });
+    onDisk = (await res.json()).version;
+  } catch {
+    return; // mid-update or unreadable: try again next time
+  }
+  if (!onDisk || onDisk === chrome.runtime.getManifest().version) return;
+  const { lastUsed = 0 } = await chrome.storage.local.get("lastUsed");
+  if (Date.now() - lastUsed < IDLE_BEFORE_RELOAD_MS) return;
+  chrome.runtime.reload();
+}
+
+const scheduleUpdateChecks = () => chrome.alarms.create("update-check", { periodInMinutes: 30 });
+chrome.runtime.onInstalled.addListener(scheduleUpdateChecks);
+chrome.runtime.onStartup.addListener(scheduleUpdateChecks);
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === "update-check") reloadIfUpdated();
 });
 
 // Toolbar icon: show the panel in whichever frame holds the reviews.
