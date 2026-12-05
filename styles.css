@@ -146,6 +146,11 @@ input[type="text"] {
   color: #80868b;
 }
 
+.learn-page {
+  margin-right: auto;
+  font-size: 12px;
+}
+
 .response {
   min-height: 96px;
   padding: 8px;

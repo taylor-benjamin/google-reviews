@@ -355,7 +355,7 @@
 
   // ---------- Learning from edits ----------
 
-  const MAX_LEARNED = 25;
+  const MAX_LEARNED = 40;
   const norm = (t) => (t || "").replace(/\s+/g, " ").trim();
   const escapeRe = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -364,8 +364,7 @@
   async function learnFrom(review) {
     const posted = norm(review.finalText);
     if (!posted || posted === norm(review.draft)) return;
-    let reply = review.finalText.trim();
-    if (business) reply = reply.replace(new RegExp(escapeRe(business), "gi"), "{{BUSINESS}}");
+    const reply = asTemplate(review.finalText);
     const { learned = {} } = await chrome.storage.local.get("learned");
     const list = (learned[placeKey()] || []).filter((e) => e.id !== review.id);
     list.unshift({
@@ -382,12 +381,53 @@
     renderLearned();
   }
 
+  // Stored with {{BUSINESS}} in place of the business name, so a renamed business still fits.
+  function asTemplate(reply) {
+    reply = reply.trim();
+    // Whole words only, so a short or odd name can't eat parts of other words.
+    if (business.length < 3) return reply;
+    return reply.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(business)}(?![\\p{L}\\p{N}])`, "giu"), "{{BUSINESS}}");
+  }
+
+  // Save the replies already posted on this page as examples for this business,
+  // each with the review it answered. Replies the user edited in the panel are kept
+  // ahead of these, since they're the most recent word on how replies should sound.
+  async function learnFromPage() {
+    const found = [];
+    for (const card of findCards()) {
+      if (!hasOwnerReply(card)) continue;
+      const reply = cleanText(qsFirst(card, S.ownerReplyBody));
+      if (!reply) continue;
+      found.push({
+        id: reviewId(card),
+        type: businessType,
+        rating: readRating(card),
+        reviewer: readReviewer(card),
+        review: extractText(card).slice(0, 500),
+        reply: asTemplate(reply),
+        at: Date.now(),
+        fromPage: true,
+      });
+    }
+    if (!found.length) {
+      setStatus("No posted replies found here. Open the reviews list (its Replied tab shows them all), then try again.", "error");
+      return;
+    }
+    const ids = new Set(found.map((e) => e.id));
+    const { learned = {} } = await chrome.storage.local.get("learned");
+    const old = (learned[placeKey()] || []).filter((e) => !ids.has(e.id));
+    learned[placeKey()] = [...old.filter((e) => !e.fromPage), ...found, ...old.filter((e) => e.fromPage)].slice(0, MAX_LEARNED);
+    await chrome.storage.local.set({ learned });
+    renderLearned();
+    setStatus(`Learned from ${found.length} posted repl${found.length === 1 ? "y" : "ies"} on this page.`, "ok");
+  }
+
   async function renderLearned() {
     if (!ui) return;
     const { learned = {} } = await chrome.storage.local.get("learned");
     const n = (learned[placeKey()] || []).length;
     ui.learned.hidden = !n;
-    ui.learnedCount.textContent = `Learned from ${n} edited repl${n === 1 ? "y" : "ies"}`;
+    ui.learnedCount.textContent = `Learned from ${n} of your repl${n === 1 ? "y" : "ies"}`;
   }
 
   async function forgetLearned() {
@@ -570,6 +610,7 @@
               </select>
             </label>
             <div class="rules-actions">
+              <button class="link learn-page" data-act="learn-page" title="Use the replies already posted on this page as examples">Learn from replies on this page</button>
               <span class="rules-saved" role="status"></span>
               <button data-act="save-rules">Save</button>
             </div>
@@ -633,6 +674,7 @@
       if (act === "reply") postReply();
       if (act === "forget") forgetLearned();
       if (act === "save-rules") saveRules(true);
+      if (act === "learn-page") learnFromPage();
       if (act === "restart") {
         pos = -1;
         goNext();

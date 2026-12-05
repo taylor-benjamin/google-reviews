@@ -65,6 +65,9 @@
     // Present inside a card (or on it) once the owner has replied.
     ownerReply: [".CDe7pd", ".LfKETd", "[data-owner-response]", "[data-has-reply='true']", ".uZ1mGe"],
     ownerReplyText: [/^response from the owner/i, /^your (reply|response)/i, /\(owner\)$/i],
+    // The text of the owner's posted reply, used to learn from past replies.
+    ownerReplyBody: [".uZ1mGe", ".CDe7pd .body", ".CDe7pd .wiI7pd", "[data-owner-response]"],
+
     // Buttons that only appear under a reply the owner already posted.
     ownerReplyButtonText: [/^edit$/i, /^delete$/i],
 
