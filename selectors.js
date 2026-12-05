@@ -11,24 +11,37 @@
 (() => {
   // Shared defaults. Profiles below override individual fields.
   const base = {
-    // One element per review. Nested matches are collapsed to the outermost.
+    // One element per review. Matches from every selector are combined; only
+    // visible ones that hold a star rating count, and nested matches collapse
+    // to the outermost.
     reviewCard: [
       "div.jftiEf[data-review-id]",          // Google Maps review card
+      "c-wiz[data-has-reply]",               // Search owner view: the "Reply to review" pop-up
+      "div.kx2i0d",                          // Search owner view: one review in the reviews list
       "div[data-review-id]",
       ".gws-localreviews__google-review",    // Google Search reviews dialog
       "[data-grr-review]",
     ],
 
-    // Stable id for a review, read from the card. Falls back to a text hash.
+    // Stable id for a review, read from the card or, failing that, from an element
+    // inside it. Falls back to a text hash.
     reviewIdAttr: ["data-review-id", "data-rid", "data-grr-review"],
+    // Attributes that hold the id among other data (the Search pop-up's data-p).
+    reviewIdData: [["data-p", /"(Ci[\w-]{20,})"/]],
 
-    // Review body text.
+    // Review body text. The first one with any text wins. Hidden ones count: on
+    // Search the full text sits in a hidden element next to a shortened one.
     reviewText: [
       ".wiI7pd",
+      "article [jsname='PBWx0c']",          // Search owner view: full text
+      "article [jsname='lvvS4b']",          // Search owner view: shortened text
       ".review-full-text",
       "[data-expandable-section] span",
       "[data-grr-text]",
     ],
+    // Left out when reading review text: sub-ratings ("Food: 5/5"), links like
+    // "View full review", and icon glyphs.
+    reviewTextDrop: [".fjB0Xb", "a[role='button']", "button", "[aria-hidden='true']", ".google-symbols"],
 
     // "More" link that expands truncated review text. Safe to click.
     moreButton: [
@@ -49,9 +62,11 @@
     // Reviewer display name.
     reviewer: [".d4r55", ".TSUbDb", "a[href*='/contrib/']", "[data-grr-reviewer]"],
 
-    // Present inside a card once the owner has replied.
-    ownerReply: [".CDe7pd", ".LfKETd", "[data-owner-response]"],
+    // Present inside a card (or on it) once the owner has replied.
+    ownerReply: [".CDe7pd", ".LfKETd", "[data-owner-response]", "[data-has-reply='true']", ".uZ1mGe"],
     ownerReplyText: [/^response from the owner/i, /^your (reply|response)/i, /\(owner\)$/i],
+    // Buttons that only appear under a reply the owner already posted.
+    ownerReplyButtonText: [/^edit$/i, /^delete$/i],
 
     // Button that OPENS the reply box. The extension never clicks a submit button.
     replyButton: [
@@ -73,11 +88,18 @@
     submitButton: ["button[data-grr-submit]"],
     submitButtonText: [/^reply$/i, /^post$/i, /^post reply$/i, /^submit$/i, /^publish$/i, /^send$/i],
 
-    // Cancel button for the open reply box, used when skipping a review.
-    cancelButtonText: [/^cancel$/i, /^discard$/i],
+    // Cancel button for the open reply box, used when skipping a review. On Search
+    // the pop-up's Skip button moves it on to the next review.
+    cancelButtonText: [/^cancel$/i, /^discard$/i, /^skip$/i],
 
-    // Business name shown on the page.
+    // "1 of 30 reviews" in the Search pop-up, used for the count of reviews left.
+    counterText: /^(\d+) of (\d+) reviews?$/i,
+
+    // Business name shown on the page. Read from the top page first, since on
+    // Search the reviews sit in a frame of their own. Anything inside a pop-up
+    // is skipped, and so are headings that are never a business name.
     businessName: ["h1.DUwDvf", "[data-attrid='title']", "h1"],
+    businessNameIgnore: [/^(search results|accessibility links|reply to reviews?|reviews?|all reviews)$/i],
 
     // Business category ("Bakery", "Dentist"), used to pick matching example replies.
     // Optional: the user can type it in the panel instead.

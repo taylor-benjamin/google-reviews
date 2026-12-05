@@ -52,8 +52,36 @@
 
   // ---------- Reading reviews ----------
 
+  // Text of an element without the parts listed in `drop` (icons, links, sub-ratings).
+  // Works on hidden elements too, unlike innerText.
+  function cleanText(el, drop = S.reviewTextDrop) {
+    if (!el) return "";
+    const copy = el.cloneNode(true);
+    for (const br of copy.querySelectorAll("br")) br.replaceWith("\n");
+    for (const s of drop) {
+      try {
+        for (const x of copy.querySelectorAll(s)) x.remove();
+      } catch {
+        /* bad selector: skip it */
+      }
+    }
+    return (copy.textContent || "").replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").trim();
+  }
+
+  // A review card is visible and shows a star rating. This keeps out hidden lists
+  // and small wrappers that only carry a review id.
+  const looksLikeCard = (el) => isVisible(el) && !!qsFirst(el, S.stars);
+
   function findCards() {
-    let cards = qsAll(document, S.reviewCard);
+    let cards = [];
+    for (const s of S.reviewCard) {
+      try {
+        cards.push(...document.querySelectorAll(s));
+      } catch {
+        /* bad selector: skip it */
+      }
+    }
+    cards = cards.filter(looksLikeCard);
     if (!cards.length) {
       // Fallback when class names change: start from Reply buttons and walk up to
       // the nearest ancestor that also holds a star rating.
@@ -63,15 +91,21 @@
       for (const b of buttons) {
         let el = b.parentElement;
         while (el && el !== document.body && !qsFirst(el, S.stars)) el = el.parentElement;
-        if (el && el !== document.body) cards.push(el);
+        if (el && el !== document.body && isVisible(el)) cards.push(el);
       }
     }
     cards = [...new Set(cards)];
     return cards.filter((c) => !cards.some((o) => o !== c && o.contains(c)));
   }
 
+  // The review card an element (such as a reply box) belongs to, if any.
+  const cardOf = (el) => findCards().find((c) => c.contains(el)) || null;
+
   function hasOwnerReply(card) {
-    if (qsFirst(card, S.ownerReply)) return true;
+    if (S.ownerReply.some((s) => card.matches(s)) || qsFirst(card, S.ownerReply)) return true;
+    for (const b of card.querySelectorAll("button, [role='button']")) {
+      if (S.ownerReplyButtonText.some((p) => p.test(labelOf(b)))) return true;
+    }
     for (const el of card.querySelectorAll("*")) {
       const t = (el.textContent || "").trim();
       if (t && t.length < 60 && S.ownerReplyText.some((p) => p.test(t))) return true;
@@ -96,13 +130,20 @@
     return ok(byText) ? byText : null;
   }
 
+  // The card's own reply box, or one in an open pop-up. A pop-up's box only counts
+  // if it isn't showing a different review: on Search the pop-up holds a review
+  // of its own, and its box must never be filled with a reply to another one.
   function findEditor(card) {
     const inCard = qsAll(card, S.replyEditor).find(isVisible);
     if (inCard) return inCard;
+    const id = reviewId(card);
     for (const dlg of qsAll(document, S.replyDialog)) {
       if (!isVisible(dlg)) continue;
-      const ed = qsAll(dlg, S.replyEditor).find(isVisible);
-      if (ed) return ed;
+      for (const ed of qsAll(dlg, S.replyEditor)) {
+        if (!isVisible(ed)) continue;
+        const owner = cardOf(ed);
+        if (!owner || reviewId(owner) === id) return ed;
+      }
     }
     return null;
   }
@@ -118,7 +159,7 @@
     return m ? Number(m[1]) : null;
   }
 
-  const readReviewer = (card) => textOf(qsFirst(card, S.reviewer)).split("\n")[0];
+  const readReviewer = (card) => cleanText(qsFirst(card, S.reviewer)).split("\n")[0];
 
   // Short bits of a card that are never the review itself.
   const NOISE = [
@@ -171,7 +212,25 @@
     return best;
   }
 
-  const extractText = (card) => textOf(qsFirst(card, S.reviewText)) || guessText(card);
+  // The first review-text element with any text wins. If some were found but all
+  // are empty, the review has stars only; guessing is left for when none were found.
+  function extractText(card) {
+    let found = false;
+    for (const s of S.reviewText) {
+      let els;
+      try {
+        els = card.querySelectorAll(s);
+      } catch {
+        continue;
+      }
+      for (const el of els) {
+        found = true;
+        const t = cleanText(el);
+        if (t) return t;
+      }
+    }
+    return found ? "" : guessText(card);
+  }
 
   // Expands truncated text ("More"), waits for it to render, then reads it.
   async function readText(card) {
@@ -190,21 +249,31 @@
 
   const idCache = new WeakMap();
 
-  function reviewId(card) {
-    let id = idCache.get(card);
-    if (id) return id;
+  // Ids read from the page are read fresh each time: Google can reuse one element
+  // for the next review (the Search pop-up does). Only text hashes are cached.
+  function pageId(card) {
     for (const attr of S.reviewIdAttr) {
-      id = card.getAttribute(attr);
-      if (id) break;
+      const id = card.getAttribute(attr) || card.querySelector(`[${attr}]`)?.getAttribute(attr);
+      if (id) return id;
     }
-    if (!id) {
-      const key = `${readReviewer(card)}|${readRating(card)}|${extractText(card).slice(0, 40)}`;
-      let h = 0;
-      for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) | 0;
-      id = `h${h}`;
+    for (const [attr, re] of S.reviewIdData) {
+      const m = (card.getAttribute(attr) || "").match(re);
+      if (m) return m[1];
     }
-    idCache.set(card, id);
-    return id;
+    return null;
+  }
+
+  function reviewId(card) {
+    const id = pageId(card);
+    if (id) return id;
+    let hash = idCache.get(card);
+    if (hash) return hash;
+    const key = `${readReviewer(card)}|${readRating(card)}|${extractText(card).slice(0, 40)}`;
+    let h = 0;
+    for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) | 0;
+    hash = `h${h}`;
+    idCache.set(card, hash);
+    return hash;
   }
 
   self.GRR_countCards = () => findCards().filter((c) => canReply(c) || hasOwnerReply(c)).length;
@@ -214,6 +283,9 @@
   // One key per business, so names stay separate when switching accounts.
   function placeKey() {
     const url = new URL(location.href);
+    // Search's review frame: /local/business/<listing id>/...
+    const listing = url.pathname.match(/\/local\/business\/(\d+)/);
+    if (listing) return `listing:${listing[1]}`;
     for (const p of ["lrd", "ludocid", "cid"]) {
       if (url.searchParams.get(p)) return `${p}:${url.searchParams.get(p)}`;
     }
@@ -222,30 +294,52 @@
     return `${url.host}${url.pathname.replace(/\/u\/\d+/, "")}`;
   }
 
-  function detectBusinessName() {
-    let name = textOf(qsFirst(document, S.businessName));
-    if (!name) {
-      try {
-        name = textOf(qsFirst(window.top.document, S.businessName));
-      } catch {
-        /* cross-origin parent */
-      }
+  // The top page first (on Search the reviews are in a frame of their own), then this one.
+  function pageDocs() {
+    const docs = [];
+    try {
+      if (window.top !== window && window.top.document) docs.push(window.top.document);
+    } catch {
+      /* cross-origin parent */
     }
-    if (!name) name = document.title.replace(/\s+[-|·]\s+Google.*$/i, "");
-    return name.split("\n")[0].trim();
+    docs.push(document);
+    return docs;
   }
 
-  function detectBusinessType() {
-    let el = qsFirst(document, S.businessType);
-    if (!el) {
-      try {
-        el = qsFirst(window.top.document, S.businessType);
-      } catch {
-        /* cross-origin parent */
+  // First text, for each selector in turn, that passes `ok` and isn't inside a pop-up.
+  function pickText(sels, ok) {
+    const popup = S.replyDialog.join(",");
+    for (const s of sels) {
+      for (const doc of pageDocs()) {
+        let els;
+        try {
+          els = doc.querySelectorAll(s);
+        } catch {
+          continue;
+        }
+        for (const el of els) {
+          if (el.closest(popup)) continue;
+          const t = textOf(el).split("\n")[0].trim();
+          if (t && ok(t)) return t;
+        }
       }
     }
-    return textOf(el).split("\n")[0].trim();
+    return "";
   }
+
+  function detectBusinessName() {
+    const ok = (t) => !S.businessNameIgnore.some((p) => p.test(t));
+    let name = pickText(S.businessName, ok);
+    if (!name) {
+      name = document.title.replace(/\s+[-|·]\s+Google.*$/i, "").trim();
+      if (!ok(name)) name = "";
+    }
+    return name;
+  }
+
+  // A category has letters and isn't the rating ("4.7"), a count ("(361)") or a reviews link.
+  const detectBusinessType = () =>
+    pickText(S.businessType, (t) => /\p{L}{3}/u.test(t) && t.length < 60 && !/\breviews?\b/i.test(t));
 
   // Per-business values (name, type), keyed by place so businesses stay separate.
   async function loadSetting(store, detect) {
@@ -314,6 +408,24 @@
           ui.response.value = current.finalText;
           ui.reply.disabled = !current.finalText.trim();
         }
+      }
+    },
+    true,
+  );
+
+  // Note when the user clicks Google's own Reply button. In the Search pop-up a
+  // posted review just gives way to the next one, the same as Google's Skip, so
+  // this is how the two are told apart. The extension's own clicks aren't trusted
+  // events; postReply() marks those itself.
+  document.addEventListener(
+    "click",
+    (e) => {
+      if (!e.isTrusted || !current || current.done) return;
+      const b = e.target.closest?.("button, [role='button']");
+      const ed = b && findEditor(current.card);
+      if (ed && b === findSubmitButton(ed, current.card)) {
+        current.submitted = true;
+        current.finalText = editorValue(ed);
       }
     },
     true,
@@ -652,13 +764,27 @@
     return c && canReply(c) ? c : null;
   }
 
+  // "3 of 30 reviews" in the Search pop-up, as [3, 30].
+  function popupCounter(card) {
+    for (const el of card.querySelectorAll("div, span")) {
+      if (el.children.length) continue;
+      const m = textOf(el).match(S.counterText);
+      if (m) return [Number(m[1]), Number(m[2])];
+    }
+    return null;
+  }
+
   // Unanswered reviews ahead: ones not shown yet, plus skipped ones after this one.
-  const remaining = () =>
-    findCards().filter((c) => {
+  // The Search pop-up shows one review at a time, so there its own counter is used.
+  function remaining() {
+    const counter = current && popupCounter(current.card);
+    if (counter) return Math.max(0, counter[1] - counter[0]);
+    return findCards().filter((c) => {
       if (!canReply(c)) return false;
       const i = trail.indexOf(reviewId(c));
       return i === -1 || i > pos;
     }).length;
+  }
 
   async function loadMore() {
     const box = qsFirst(document, S.scrollContainer);
@@ -670,11 +796,22 @@
   }
 
   // Leave the current review: keep its reply text for later and close Google's box.
+  // Returns what to wait for when the page needs a moment to move on.
   function leaveCurrent() {
-    if (!current || current.done) return;
+    if (!current || current.done) return null;
     const text = ui ? ui.response.value : current.finalText;
     if (text.trim()) saved.set(current.id, { draft: current.draft, text });
     closeReplyBox(current.card);
+    // In the Search pop-up, Skip swaps the next review into the same place.
+    return popupCounter(current.card) ? { card: current.card, id: current.id } : null;
+  }
+
+  // Wait (up to a few seconds) for the pop-up to stop showing the review just left.
+  async function waitToMoveOn(left) {
+    for (let i = 0; i < 30; i++) {
+      if (!left.card.isConnected || !isVisible(left.card) || reviewId(left.card) !== left.id) return;
+      await sleep(100);
+    }
   }
 
   function clearCurrent() {
@@ -692,10 +829,14 @@
 
   // Next: a skipped review further along, else a new one further down the list.
   async function goNext() {
-    leaveCurrent();
+    const left = leaveCurrent();
     const my = ++gen;
     clearCurrent();
     setStatus("Finding the next review…", "busy");
+    if (left) {
+      await waitToMoveOn(left);
+      if (my !== gen) return;
+    }
 
     for (let i = pos + 1; i < trail.length; i++) {
       const c = openCard(trail[i]);
@@ -770,6 +911,10 @@
       return;
     }
     if (my !== gen) return;
+    // On Search, Reply in the reviews list opens the review in a pop-up of its own.
+    // Follow the review there, since that's where it gets posted.
+    const popupCard = card.contains(ed) ? null : cardOf(ed);
+    if (popupCard) current.card = popupCard;
 
     // Coming back to a review: restore what was in the box instead of drafting again.
     const prior = saved.get(current.id);
@@ -880,21 +1025,32 @@
 
   function checkPosted() {
     if (!current || current.done) return;
-    const card = current.card.isConnected
-      ? current.card
-      : findCards().find((c) => reviewId(c) === current.id);
+    // The Search pop-up reuses its element for the next review, so the card must
+    // still show this review, not just still be on the page.
+    const card =
+      current.card.isConnected && isVisible(current.card) && reviewId(current.card) === current.id
+        ? current.card
+        : findCards().find((c) => reviewId(c) === current.id);
     if (card) {
       missingChecks = 0;
       current.card = card;
       if (!hasOwnerReply(card)) return;
     } else if (++missingChecks < 2) {
-      return; // could be a re-render; check again before deciding
+      // Could be a re-render. Look again shortly, even if the page goes quiet.
+      setTimeout(checkPosted, 800);
+      return;
     }
-    // The owner reply appeared (or the review left the list): the user posted it.
     current.done = true;
     missingChecks = 0;
-    learnFrom(current);
     gen++;
+    // The review left the page without a post: the user pressed Google's Skip.
+    if (!card && !current.posting && !current.submitted) {
+      setStatus("Skipped. Moving to the next review…", "info");
+      setTimeout(goNext, 300);
+      return;
+    }
+    // The owner reply appeared (or the review left after a post): the user posted it.
+    learnFrom(current);
     setStatus("Posted. Moving to the next review…", "ok");
     setTimeout(goNext, 1200);
   }
