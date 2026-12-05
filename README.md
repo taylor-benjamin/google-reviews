@@ -23,7 +23,7 @@ Nothing goes to an outside service. Drafts come from Ollama, which runs on this 
    curl -fsSL https://raw.githubusercontent.com/taylor-benjamin/google-reviews/main/install-mac.sh | bash
    ```
 
-   It downloads the extension to `Documents/review-reply-helper`, lets it talk to Ollama (permanently), turns on automatic updates and downloads the AI model (about 5 GB, so this takes a while the first time). If it asks you to install Apple's command line tools, click Install and run the command again when that finishes.
+   It downloads the extension to `Documents/review-reply-helper`, turns on automatic updates and downloads the AI model (about 5 GB, so this takes a while the first time). If it asks you to install Apple's command line tools, click Install and run the command again when that finishes.
 3. In Chrome, go to `chrome://extensions`, turn on **Developer mode** (top right), click **Load unpacked** and choose the `review-reply-helper` folder in Documents.
 
 That's it: skip to [Daily use](#daily-use). Updates arrive on their own (see [Updating](#updating-the-extension)). Each business's template and rules are saved in Chrome on that computer, so set them up there in **Tone and rules**.
@@ -54,58 +54,11 @@ ollama pull llama3.1
 
 It's about 5 GB, so it takes a few minutes. You only do this once.
 
-## 3. Let the extension talk to Ollama
+## 3. Make sure Ollama is running
 
-Ollama turns away requests from browser extensions unless you allow them. Run the command for your computer, then **quit Ollama and open it again** so it picks up the setting.
+Look for the llama icon in the menu bar (Mac) or system tray (Windows). If it isn't there, open Ollama.
 
-**Mac** (Terminal):
-
-```bash
-launchctl setenv OLLAMA_ORIGINS "chrome-extension://*"
-```
-
-Then click the llama in the menu bar, choose **Quit Ollama**, and open Ollama from Applications again.
-
-This setting resets when the Mac restarts. To make it permanent, run this once:
-
-```bash
-mkdir -p ~/Library/LaunchAgents
-cat > ~/Library/LaunchAgents/ollama.origins.plist <<'EOF'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>ollama.origins</string>
-  <key>ProgramArguments</key><array>
-    <string>launchctl</string><string>setenv</string>
-    <string>OLLAMA_ORIGINS</string><string>chrome-extension://*</string>
-  </array>
-  <key>RunAtLoad</key><true/>
-</dict></plist>
-EOF
-launchctl load ~/Library/LaunchAgents/ollama.origins.plist
-```
-
-**Windows** (PowerShell):
-
-```powershell
-setx OLLAMA_ORIGINS "chrome-extension://*"
-```
-
-Then right-click the llama in the system tray, choose **Quit Ollama**, and open Ollama from the Start menu again. On Windows this setting is permanent.
-
-**Check it worked.** This should print a list that includes `llama3.1`:
-
-Mac:
-```bash
-curl -H "Origin: chrome-extension://test" http://localhost:11434/api/tags
-```
-
-Windows:
-```powershell
-curl.exe -H "Origin: chrome-extension://test" http://localhost:11434/api/tags
-```
-
-If it prints nothing or says `403`, Ollama hasn't picked up the setting. Quit it fully and open it again.
+Nothing else to set up: the extension removes the browser's "Origin" label from its own requests to Ollama on this computer, so Ollama accepts them without the `OLLAMA_ORIGINS` setting older versions needed.
 
 ## 4. Install the extension in Chrome
 
@@ -213,7 +166,7 @@ The panel says what happened:
 | Message | Fix |
 |---|---|
 | Can't reach Ollama. Is it running? | Open Ollama. Look for the llama icon in the menu bar or system tray. |
-| Ollama blocked the request… | Do step 3 again, then quit and reopen Ollama. |
+| Ollama blocked the request… | The extension is an old version. In `chrome://extensions`, click the reload arrow on Review Reply Helper, then refresh the Google page. |
 | Model llama3.1 not found… | Run `ollama pull llama3.1`. |
 | Ollama took too long to answer | The first draft after starting the computer is slow while the model loads. Click Rethink. |
 | No reviews found on this page | Open the business's reviews list, then click the extension icon. |

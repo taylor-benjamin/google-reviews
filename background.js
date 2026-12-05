@@ -282,7 +282,7 @@ async function callOllama(messages, temperature) {
   }
 
   if (res.status === 403) {
-    throw new Error("Ollama blocked the request. Set OLLAMA_ORIGINS (see README) and restart Ollama.");
+    throw new Error("Ollama blocked the request. Click the reload arrow on Review Reply Helper in chrome://extensions, then refresh this page.");
   }
   if (!res.ok) {
     const body = await res.text().catch(() => "");

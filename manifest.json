@@ -1,9 +1,12 @@
 {
   "manifest_version": 3,
   "name": "Review Reply Helper",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Drafts replies to Google reviews with a local Ollama model. You review and post every reply yourself.",
-  "permissions": ["storage", "scripting", "alarms"],
+  "permissions": ["storage", "scripting", "alarms", "declarativeNetRequest"],
+  "declarative_net_request": {
+    "rule_resources": [{ "id": "ollama", "enabled": true, "path": "rules.json" }]
+  },
   "host_permissions": [
     "http://localhost:11434/*",
     "http://127.0.0.1:11434/*",
