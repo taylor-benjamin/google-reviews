@@ -202,7 +202,7 @@ The panel says what happened:
 | Ollama took too long to answer | The first draft after starting the computer is slow while the model loads. Click Rethink. |
 | No reviews found on this page | Open the business's reviews list, then click the extension icon. |
 | No unanswered reviews found | Every review on the page already has a reply. |
-| Couldn't find the Reply button / reply box | Google changed its layout. See below. |
+| Couldn't find this review's Reply button / no reply box opened | The extension waits a few seconds for Google to finish redrawing before saying this. Click **Next** to move on, or reply on Google directly. If it happens on every review, Google changed its layout: see below. |
 | The extension was reloaded. Refresh this page. | Refresh the tab. |
 
 ## Updating the extension

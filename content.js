@@ -122,8 +122,19 @@
     return false;
   }
 
+  // A button that sits beside Cancel or Skip is the one that posts ("Reply | Cancel"
+  // in a reply box, "Skip | Reply" in the Search pop-up), even while the box itself is
+  // briefly gone during a redraw. Buttons that open a reply box stand alone.
+  function besideCancel(btn) {
+    const row = btn.parentElement;
+    if (!row) return false;
+    return [...row.querySelectorAll("button, [role='button']")].some(
+      (b) => b !== btn && S.cancelButtonText.some((p) => p.test(labelOf(b))),
+    );
+  }
+
   function findReplyButton(card) {
-    const ok = (b) => b && isVisible(b) && !nextToEditor(b, card);
+    const ok = (b) => b && isVisible(b) && !nextToEditor(b, card) && !besideCancel(b);
     const bySelector = qsAll(card, S.replyButton).find(ok);
     if (bySelector) return bySelector;
     const byText = findButtonByText(card, S.replyButtonText);
@@ -409,7 +420,7 @@
   document.addEventListener(
     "input",
     (e) => {
-      if (current && !current.done && e.target === findEditor(current.card)) {
+      if (current && !current.done && e.target === findEditor(liveCard(current.card))) {
         current.finalText = editorValue(e.target);
         if (ui) {
           ui.response.value = current.finalText;
@@ -429,7 +440,7 @@
     (e) => {
       if (!e.isTrusted || !current || current.done) return;
       const b = e.target.closest?.("button, [role='button']");
-      const ed = b && findEditor(current.card);
+      const ed = b && findEditor(liveCard(current.card));
       if (ed && b === findSubmitButton(ed, current.card)) {
         current.submitted = true;
         current.finalText = editorValue(ed);
@@ -440,18 +451,50 @@
 
   // ---------- Reply box ----------
 
+  // Google redraws review lists (after a post, a cancel or a skip), replacing the
+  // elements, and its pop-up fades each review in. So a card we hold may be gone or
+  // not shown yet: find the same review on the page again by its id.
+  function liveCard(card) {
+    if (card.isConnected && isVisible(card)) return card;
+    const id = reviewId(card);
+    return findCards().find((c) => reviewId(c) === id) || card;
+  }
+
+  // Open the review's reply box, waiting out redraws. Clicks Reply at most twice,
+  // a few seconds apart, in case the first click landed on an element being replaced.
   async function openReplyBox(card) {
-    let ed = findEditor(card);
-    if (ed) return ed;
-    const btn = findReplyButton(card);
-    if (!btn) throw new Error("Couldn't find the Reply button. Selectors may need updating.");
-    btn.click();
-    for (let i = 0; i < 20; i++) {
-      await sleep(200);
-      ed = findEditor(card);
+    let clickedAt = -1;
+    for (let i = 0; i < 30; i++) {
+      const c = liveCard(card);
+      const ed = findEditor(c);
       if (ed) return ed;
+      // The Search pop-up always shows its reply box; while it's being rebuilt, wait.
+      // Nothing in the pop-up is ever clicked to open it.
+      if (popupCounter(c)) {
+        await sleep(200);
+        continue;
+      }
+      if (clickedAt < 0 || (i - clickedAt >= 12 && clickedAt < 12)) {
+        const btn = findReplyButton(c);
+        if (btn) {
+          btn.click();
+          clickedAt = i;
+        }
+      }
+      await sleep(200);
     }
-    throw new Error("Couldn't find the reply box. Selectors may need updating.");
+    throw new Error(
+      clickedAt < 0
+        ? "Couldn't find this review's Reply button. Click Next to move on, or reply on Google directly."
+        : "Clicked Reply, but no reply box opened. Click Next to move on, or reply on Google directly.",
+    );
+  }
+
+  // After a redraw, keep working with the review's current element.
+  function followCard(target, ed) {
+    const owner = cardOf(ed);
+    if (owner) target.card = owner;
+    else target.card = liveCard(target.card);
   }
 
   // Copy text into Google's box without moving focus out of the panel.
@@ -651,7 +694,7 @@
     ui.response.addEventListener("input", () => {
       if (!current || current.done) return;
       current.finalText = ui.response.value;
-      const ed = findEditor(current.card);
+      const ed = findEditor(liveCard(current.card));
       if (ed) syncEditor(ed, ui.response.value);
       ui.reply.disabled = !ui.response.value.trim();
     });
@@ -935,7 +978,7 @@
     if (!current || current.done) return null;
     const text = ui ? ui.response.value : current.finalText;
     if (text.trim()) saved.set(current.id, { draft: current.draft, text });
-    closeReplyBox(current.card);
+    closeReplyBox(liveCard(current.card));
     // In the Search pop-up, Skip swaps the next review into the same place.
     return popupCounter(current.card) ? { card: current.card, id: current.id } : null;
   }
@@ -1068,10 +1111,9 @@
       return;
     }
     if (my !== gen) return;
-    // On Search, Reply in the reviews list opens the review in a pop-up of its own.
-    // Follow the review there, since that's where it gets posted.
-    const popupCard = card.contains(ed) ? null : cardOf(ed);
-    if (popupCard) current.card = popupCard;
+    // Follow the review to the element its reply box is in: a redrawn copy, or on
+    // Search a pop-up of its own when Reply was clicked in the reviews list.
+    followCard(current, ed);
 
     // Coming back to a review: restore what was in the box instead of drafting again.
     const prior = saved.get(current.id);
@@ -1122,6 +1164,7 @@
     }
     try {
       const ed = await openReplyBox(target.card);
+      followCard(target, ed);
       setEditorText(ed, resp.text);
       target.draft = resp.text;
       target.finalText = editorValue(ed);
@@ -1136,7 +1179,7 @@
 
   function rethink() {
     if (!current) return;
-    const ed = findEditor(current.card);
+    const ed = findEditor(liveCard(current.card));
     const previous = ui.response.value.trim() || (ed && editorValue(ed).trim()) || current.draft;
     generate(previous, ui.direction.value.trim());
   }
@@ -1152,6 +1195,7 @@
     setStatus("Posting…", "busy");
     try {
       const ed = await openReplyBox(target.card);
+      followCard(target, ed);
       if (norm(editorValue(ed)) !== norm(text)) setEditorText(ed, text);
       target.finalText = text;
       let btn = null;
